@@ -22,7 +22,7 @@ import { Workspace } from './tools/workspace.js';
 import type { Runner } from './tools/runner.js';
 import type { Project } from './domain/types.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const program = new Command();
 
 program.name('reprolens').description('Claim-driven scientific reproduction agent').version(VERSION);

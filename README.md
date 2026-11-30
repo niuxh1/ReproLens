@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niuxh1/ReproLens/releases/download/v0.3.0/ReproLens-0.3.0-win-x64.exe"><img src="https://img.shields.io/badge/download-Windows%20portable-0F9F8F?style=flat-square" alt="Windows portable"></a>
+  <a href="https://github.com/niuxh1/ReproLens/releases/download/v0.4.0/ReproLens-0.4.0-win-x64.exe"><img src="https://img.shields.io/badge/download-Windows%20portable-0F9F8F?style=flat-square" alt="Windows portable"></a>
   <img src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square" alt="TypeScript strict">
   <img src="https://img.shields.io/badge/tests-129%20passed-4ADE80?style=flat-square" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-102A2E?style=flat-square" alt="license">
@@ -155,7 +155,7 @@ FAILED                 运行失败
 
 直接下载 Windows portable，双击运行，无需安装 Node.js：
 
-**[下载 ReproLens-0.3.0-win-x64.exe](https://github.com/niuxh1/ReproLens/releases/download/v0.3.0/ReproLens-0.3.0-win-x64.exe)**
+**[下载 ReproLens-0.4.0-win-x64.exe](https://github.com/niuxh1/ReproLens/releases/download/v0.4.0/ReproLens-0.4.0-win-x64.exe)**
 
 桌面端会自动启动本地 API、创建数据目录、提供托盘与单实例锁。
 

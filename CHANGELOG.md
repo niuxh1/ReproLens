@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-11-30
 
 ### Added
 
@@ -12,18 +12,6 @@
 - Structured paper parsing: numbered sections, markdown tables, figure captions, and claim evidence locators (section / table / figure / line / quote).
 - Divergence attribution: classifies `randomness`, `environment`, `data`, `hyperparameter`, `evaluation`, and `implementation`.
 - Minimal interventions: one variable per intervention, ranked by confidence and cost, never touching the claim, tolerance, or metric definition.
-
-### Changed
-
-- Paper ingestion now stores a `structure` summary used by claim extraction and reports.
-- Reflection records carry attribution and intervention plans.
-- Reports include a reproducibility statistics table, structured evidence tables, and an attribution-aware reflection table.
-- Web new-run form exposes matrix seeds and datasets.
-
-## Unreleased
-
-### Added
-
 - Autonomous reflection after execution failure and after successful runs whose metric is missing or outside the paper tolerance.
 - Bounded reflection policy (`reflection.enabled`, `auto_apply_patches`, `max_rounds`) plus safety-validated automatic patch retry.
 - Deterministic reproduction conclusion: `REPRODUCED`, `PARTIALLY_REPRODUCED`, `NOT_REPRODUCED`, `INCONCLUSIVE`, `EXECUTION_FAILED`.
@@ -33,9 +21,20 @@
 
 ### Changed
 
+- Paper ingestion now stores a `structure` summary used by claim extraction and reports.
+- Reflection records carry attribution and intervention plans.
+- Reports include a reproducibility statistics table, structured evidence tables, and an attribution-aware reflection table.
+- Web new-run form exposes matrix seeds and datasets.
 - Patch application now supports an audited automatic path (`patch_auto_approved`) while preserving manual approval mode.
 - Superseded verification attempts remain in the audit trail but are excluded from the current aggregate verdict.
 - Reports include an autonomous conclusion and a reflection/retry table.
+
+### Fixed
+
+- Matrix command rendering no longer duplicates `--seed` when the plan already contains one.
+- Reflection retries rewind the plan index so the loop cannot exit with `no experiment plan was executed`.
+- A failed single-variable intervention no longer marks the whole project `FAILED`.
+- Tolerance comparison uses a small boundary slack so values on the tolerance edge are not misjudged.
 
 ## 0.3.0 - 2026-11-27
 

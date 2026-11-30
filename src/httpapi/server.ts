@@ -92,7 +92,7 @@ export async function buildServer(orchestrator: Orchestrator, dataDir: string, s
   await orchestrator.recoverInterruptedProjects();
   app.addHook('onRequest', async (request, reply) => {
     reply.header('x-request-id', request.id);
-    reply.header('x-reprolens-version', '0.3.0');
+    reply.header('x-reprolens-version', '0.4.0');
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'same-origin');
     reply.header('x-frame-options', 'SAMEORIGIN');

@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/reprolens-logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/tokens.css?v=0.3.0"><link rel="stylesheet" href="/static/style.css?v=0.3.0">
+  <link rel="stylesheet" href="/static/tokens.css?v=0.4.0"><link rel="stylesheet" href="/static/style.css?v=0.4.0">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳转到主要内容</a>
@@ -17,7 +17,7 @@
       <div class="workspace-label"><span class="workspace-mark">RL</span><div><strong>科研工作区</strong><span><i class="online-dot"></i> 本地环境</span></div><span data-icon="down"></span></div>
       <nav class="main-nav"><div class="nav-section-label">工作空间</div><button class="nav-link active" data-view="overview" type="button"><span data-icon="dashboard"></span><span>科研工作台</span></button><button class="nav-link" data-view="projects" type="button"><span data-icon="projects"></span><span>复现项目</span><b id="project-count">0</b></button><button class="nav-link" data-view="new-run" type="button"><span data-icon="plus"></span><span>新建复现</span></button><div class="nav-section-label second">系统配置</div><button class="nav-link" data-view="settings" type="button"><span data-icon="settings"></span><span>模型与执行</span></button><button class="nav-link" data-view="docs" type="button"><span data-icon="docs"></span><span>指南与接口</span></button></nav>
       <div class="sidebar-note"><span data-icon="shield"></span><div><strong>证据优先</strong><p>规则核验，而非模型主观判断</p></div></div>
-      <div class="sidebar-bottom"><div class="service-status"><i class="online-dot" id="health-dot"></i><span id="health-label">正在连接服务</span><span class="mono">v0.3</span></div><span class="sidebar-caption">REPRODUCIBILITY INFRASTRUCTURE</span></div>
+      <div class="sidebar-bottom"><div class="service-status"><i class="online-dot" id="health-dot"></i><span id="health-label">正在连接服务</span><span class="mono">v0.4</span></div><span class="sidebar-caption">REPRODUCIBILITY INFRASTRUCTURE</span></div>
     </aside>
     <div class="mobile-scrim" id="mobile-scrim" hidden></div>
     <div class="app-main">
@@ -107,6 +107,6 @@ POST /api/v1/settings/test-llm</pre></section>
   <dialog class="command-dialog" id="command-dialog" aria-labelledby="command-title"><div class="command-input"><span data-icon="search"></span><input id="command-input" type="text" placeholder="搜索项目或输入命令…" aria-label="命令搜索"><kbd>ESC</kbd></div><h2 id="command-title" class="sr-only">命令面板</h2><div class="command-results" id="command-results"></div><div class="command-footer"><span><kbd>↑</kbd><kbd>↓</kbd> 导航</span><span><kbd>↵</kbd> 选择</span></div></dialog>
   <dialog class="preview-dialog" id="preview-dialog" aria-labelledby="preview-title"><div class="preview-header"><div><div class="overline" id="preview-overline">EVIDENCE PREVIEW</div><h2 id="preview-title">预览</h2></div><button class="icon-button" id="close-preview" aria-label="关闭预览" type="button"><span data-icon="x"></span></button></div><div class="preview-body" id="preview-body"></div><div class="preview-footer" id="preview-footer"></div></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/app.js?v=0.3.0"></script>
+  <script type="module" src="/static/app.js?v=0.4.0"></script>
 </body>
 </html>

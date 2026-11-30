@@ -1,6 +1,6 @@
 {
   "name": "reprolens",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Claim-driven scientific reproduction agent with deterministic verification and evidence packaging",
   "type": "module",
   "private": true,
