@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { eventPreview, normalizeTerminalText, parseCommand, stateTone } from '../src/tui/helpers.js';
+import {
+  eventMessageZh, eventPreview, eventTypeLabel, normalizeTerminalText, parseCommand,
+  patchStatusLabel, runStatusLabel, stateLabelZh, stateTone, verdictLabel,
+} from '../src/tui/helpers.js';
 
 describe('tui helpers', () => {
   it('parses slash commands and free-form messages', () => {
@@ -28,5 +31,24 @@ describe('tui helpers', () => {
     expect(stateTone('AWAITING_PATCH')).toBe('warning');
     expect(stateTone('EXECUTING')).toBe('info');
     expect(stateTone('CREATED')).toBe('neutral');
+  });
+
+  it('renders TUI labels and event messages in Chinese', () => {
+    expect(stateLabelZh('AWAITING_CLAIMS')).toBe('等待选择主张');
+    expect(eventTypeLabel('state_changed')).toBe('状态变更');
+    expect(eventTypeLabel('run_output')).toBe('实验运行输出');
+    expect(eventMessageZh({ type: 'state_changed', message: '', data: { to: 'AWAITING_CLAIMS' } }))
+      .toBe('状态已切换为「等待选择主张」。');
+    expect(eventMessageZh({ type: 'claims_extracted', message: '', data: { count: 2 } }))
+      .toBe('已提取 2 条可测量主张。');
+    expect(eventMessageZh({ type: 'run_output', message: 'accuracy=0.81\r\n' })).toBe('accuracy=0.81');
+  });
+
+  it('localizes run, verdict, and patch status values', () => {
+    expect(runStatusLabel('succeeded')).toBe('成功');
+    expect(verdictLabel('PASS')).toBe('通过');
+    expect(verdictLabel('INSUFFICIENT_EVIDENCE')).toBe('证据不足');
+    expect(patchStatusLabel('proposed')).toBe('待审批');
+    expect(patchStatusLabel('applied')).toBe('已应用');
   });
 });

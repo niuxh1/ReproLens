@@ -143,7 +143,9 @@ npm run tui
 # 自动启动本地 API，并进入全屏终端控制台
 ```
 
-TUI 对齐 Claude Code 式的终端工作流：左侧项目列表，中间完整 Agent 事件流，右侧 claim / run / verdict / evidence 上下文，底部命令行与流式状态。支持 `/open`、`/start`、`/claims`、`/confirm`、`/approve`、`/reject`、`/stop`、`/report`、`/package`、`/refresh` 和 `/help`。
+![ReproLens 中文 TUI](docs/tui-preview.png)
+
+TUI 采用中文界面，对齐 Claude Code 式的终端工作流：左侧复现项目列表，中间完整 Agent 事件流，右侧论文主张 / 运行 / 核验 / 证据上下文，底部命令行与流式状态。支持 `/open`、`/start`、`/claims`、`/confirm`、`/approve`、`/reject`、`/stop`、`/report`、`/package`、`/refresh` 和 `/help`。
 
 终端顶栏使用同款论文页 + 镜片字符标识：
 
@@ -367,7 +369,7 @@ node --check public\app.js
 git diff --check
 ```
 
-当前基线为 **20 个测试文件、89 个测试**，覆盖状态机、SQLite 迁移与 revision CAS、操作幂等/租约、事件分页、claim 抽取/去重与来源核验、PDF 页面视觉证据、复合指标规则、补丁路径与新增文件、GPU 参数、SSH 参数、CodeAgent 流式输出、主 Agent 总结、报告 HTML/ZIP、CSP 与运行时设置。
+当前基线为 **20 个测试文件、91 个测试**，覆盖状态机、SQLite 迁移与 revision CAS、操作幂等/租约、事件分页、claim 抽取/去重与来源核验、PDF 页面视觉证据、复合指标规则、补丁路径与新增文件、GPU 参数、SSH 参数、CodeAgent 流式输出、主 Agent 总结、报告 HTML/ZIP、CSP 与运行时设置。
 
 ## 产品化与运维
 
