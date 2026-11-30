@@ -1,4 +1,8 @@
-# ReproLens（复现镜）
+<p align="center"><img src="public/reprolens-logo.svg" width="88" alt="ReproLens 复现镜 Logo"></p>
+
+<h1 align="center">ReproLens · 复现镜</h1>
+
+<p align="center"><strong>复现青 #0F9F8F</strong> · 深海军蓝 #102A2E · 论文页 + 镜片标识</p>
 
 ReproLens 是一个用 **TypeScript / Node.js** 实现的“主张驱动”论文实验复现 Agent。它不把“代码能跑”当成“论文复现成功”，而是把论文主张、实验计划、受控执行、失败诊断、代码实现委派、人工审批、规则核验和证据包串成一条可审计闭环。
 
@@ -33,7 +37,9 @@ VERIFY（TypeScript 规则计算，模型不能写 verdict）
 - 最终 `PASS / DIFFERENT / INSUFFICIENT_EVIDENCE / FAILED` 只由确定性规则计算。
 - 主 Agent 根据事实 JSON 生成中文报告总结，明确标注模型、生成时间和来源。
 - 报告可渲染为现代化 HTML 文档，支持打印 / 导出 PDF；证据索引只列运行日志、补丁与 CodeAgent 证据，不再展示原始论文或论文页面图像。
+- Web 控制台、Electron 桌面应用与全屏 TUI 共享同一套 Agent API 和实时事件流。
 - Web 控制台展示完整流式执行过程、项目状态、claim、plan、run、patch、verdict、报告和证据包。
+- 桌面应用内置本地服务生命周期管理；TUI 面向终端科研工作流，支持项目切换、审批、停止和报告操作。
 - claim 来源支持页码、引文、表格/图号；本地确定性校验会阻止不存在的引文进入核验。
 - 实验计划支持复合指标条件（`eq/neq/gt/gte/lt/lte/between`，`all/any` 聚合），缺失指标按证据不足处理。
 - 每次运行绑定 `claim_id` / `plan_id`，记录 stdout/stderr 哈希；非零退出码、截断输出和 plan/claim 不匹配均 fail closed。
@@ -51,6 +57,8 @@ VERIFY（TypeScript 规则计算，模型不能写 verdict）
 | PDF | `pdfjs-dist` 文本抽取 + `@napi-rs/canvas` 页面渲染 |
 | 归档 | tar.gz 工作区归档 + adm-zip 证据包 |
 | 测试 | Vitest 单元/集成测试 + V8 覆盖率门槛 |
+| 桌面 | Electron 45 + 本地 Node 运行时 + Electron Builder |
+| TUI | Ink 5 + React 18 全屏终端控制台 |
 
 ## 不可破坏的约束
 
@@ -114,6 +122,45 @@ npm run build
 npm run serve
 # http://127.0.0.1:8080
 ```
+
+### 桌面应用
+
+```powershell
+npm run desktop:dev       # Electron 开发启动
+npm run desktop:pack      # 生成 release/win-unpacked 可运行目录
+npm run desktop:dist      # 生成当前平台安装包
+npm run desktop:dist:win  # Windows portable
+```
+
+桌面端会启动独立的本地 API 子进程，将数据写入 Electron `userData/data`，并支持窗口、托盘、单实例和退出清理。打包时会携带当前 Node 运行时，避免要求终端用户另装 Node.js。
+
+![ReproLens 桌面应用](docs/desktop-packaged-preview.png)
+
+### 终端 TUI
+
+```powershell
+npm run tui
+# 自动启动本地 API，并进入全屏终端控制台
+```
+
+TUI 对齐 Claude Code 式的终端工作流：左侧项目列表，中间完整 Agent 事件流，右侧 claim / run / verdict / evidence 上下文，底部命令行与流式状态。支持 `/open`、`/start`、`/claims`、`/confirm`、`/approve`、`/reject`、`/stop`、`/report`、`/package`、`/refresh` 和 `/help`。
+
+终端顶栏使用同款论文页 + 镜片字符标识：
+
+```text
+╭────╮  ReproLens / 复现镜
+│ ▤◉ │  EVIDENCE-FIRST REPRODUCTION
+╰────╯
+```
+
+### 品牌与主题
+
+- 主底色：深海军蓝 `#102A2E`
+- 主题色：复现青 `#0F9F8F`
+- 深色 / TUI 高亮：亮复现青 `#3DDBC3` / `#2DD4BF`
+- 标识语义：白色论文页 + 青色镜片与镜柄，表达“观察、核验、复现”
+- 资产：`public/reprolens-logo.svg`、`assets/desktop/icon.png`
+- 色板与使用规范：[`docs/brand.md`](docs/brand.md)
 
 ## 模型配置
 
@@ -300,6 +347,9 @@ src/orchestrator/           确定性编排、审批、停止、预算
 src/store/                  Memory / SQLite 存储
 src/tools/                  PDF、仓库、workspace、runner、patch、verify、report
 src/httpapi/                Fastify API、HTML 报告与静态控制台
+src/tui/                    Ink 全屏终端控制台
+desktop/                    Electron 主进程与本地 API 生命周期
+assets/desktop/             桌面图标与品牌资产
 public/                     Observatory 科研工作台 HTML/CSS/JS
 tests/                      Vitest 单元与集成测试
 examples/                   真实案例与复现脚本
@@ -317,7 +367,7 @@ node --check public\app.js
 git diff --check
 ```
 
-当前基线为 **19 个测试文件、85 个测试**，覆盖状态机、SQLite 迁移与 revision CAS、操作幂等/租约、事件分页、claim 抽取/去重与来源核验、PDF 页面视觉证据、复合指标规则、补丁路径与新增文件、GPU 参数、SSH 参数、CodeAgent 流式输出、主 Agent 总结、报告 HTML/ZIP、CSP 与运行时设置。
+当前基线为 **20 个测试文件、89 个测试**，覆盖状态机、SQLite 迁移与 revision CAS、操作幂等/租约、事件分页、claim 抽取/去重与来源核验、PDF 页面视觉证据、复合指标规则、补丁路径与新增文件、GPU 参数、SSH 参数、CodeAgent 流式输出、主 Agent 总结、报告 HTML/ZIP、CSP 与运行时设置。
 
 ## 产品化与运维
 

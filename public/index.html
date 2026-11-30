@@ -2,10 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#13212d"><meta name="description" content="ReproLens 论文实验复现与结果核验工作台">
+  <meta name="theme-color" content="#102a2e"><meta name="description" content="ReproLens 论文实验复现与结果核验工作台">
   <title>ReproLens · 科研工作台</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Ccircle cx=%2732%27 cy=%2732%27 r=%2728%27 fill=%27%23fff%27 stroke=%27%23245fc4%27 stroke-width=%274%27/%3E%3Ctext x=%2732%27 y=%2742%27 text-anchor=%27middle%27 font-size=%2730%27 fill=%27%23245fc4%27%3ER%3C/text%3E%3C/svg%3E">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2313212d%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%278%27 fill=%27none%27 stroke=%27%237ba5f3%27 stroke-width=%272%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%272%27 fill=%27%237ba5f3%27/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="/static/reprolens-logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/tokens.css?v=0.3.0"><link rel="stylesheet" href="/static/style.css?v=0.3.0">
@@ -14,7 +13,7 @@
   <a class="skip-link" href="#main-content">跳转到主要内容</a>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="主导航">
-      <div class="brand"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i></span><div class="brand-type"><strong>ReproLens</strong><span>复现镜</span></div><button class="nav-collapse icon-button dark" id="sidebar-collapse" aria-label="收起导航" title="收起导航" type="button"><span data-icon="panel"></span></button></div>
+      <div class="brand"><span class="brand-symbol" aria-hidden="true"><img src="/static/reprolens-logo.svg" alt="" width="34" height="34"></span><div class="brand-type"><strong>ReproLens</strong><span>复现镜</span></div><button class="nav-collapse icon-button dark" id="sidebar-collapse" aria-label="收起导航" title="收起导航" type="button"><span data-icon="panel"></span></button></div>
       <div class="workspace-label"><span class="workspace-mark">RL</span><div><strong>科研工作区</strong><span><i class="online-dot"></i> 本地环境</span></div><span data-icon="down"></span></div>
       <nav class="main-nav"><div class="nav-section-label">工作空间</div><button class="nav-link active" data-view="overview" type="button"><span data-icon="dashboard"></span><span>科研工作台</span></button><button class="nav-link" data-view="projects" type="button"><span data-icon="projects"></span><span>复现项目</span><b id="project-count">0</b></button><button class="nav-link" data-view="new-run" type="button"><span data-icon="plus"></span><span>新建复现</span></button><div class="nav-section-label second">系统配置</div><button class="nav-link" data-view="settings" type="button"><span data-icon="settings"></span><span>模型与执行</span></button><button class="nav-link" data-view="docs" type="button"><span data-icon="docs"></span><span>指南与接口</span></button></nav>
       <div class="sidebar-note"><span data-icon="shield"></span><div><strong>证据优先</strong><p>规则核验，而非模型主观判断</p></div></div>

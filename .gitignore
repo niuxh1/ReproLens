@@ -26,3 +26,8 @@ coverage/
 *.db-shm
 .env.*
 !.env.example
+# Desktop packaging artifacts
+/release/
+/build/desktop-runtime/
+/desktop-runtime/
+/tmp/

@@ -22,7 +22,7 @@ import { Workspace } from './tools/workspace.js';
 import type { Runner } from './tools/runner.js';
 import type { Project } from './domain/types.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const program = new Command();
 
 program.name('reprolens').description('Claim-driven scientific reproduction agent').version(VERSION);
@@ -81,6 +81,17 @@ program.command('check-llm').description('verify the configured OpenAI-compatibl
 });
 
 program.command('version').description('print the version').action(() => console.log(`ReproLens ${VERSION}`));
+
+program.command('tui').description('launch the full-screen terminal workspace').option('--server <url>', 'ReproLens API URL', 'http://127.0.0.1:8080').option('--project <id>', 'initial project id').option('--no-start-server', 'require an already running API server').action(async (options: { server: string; project?: string; startServer?: boolean }) => {
+  const { ensureTuiServer } = await import('./tui/server.js');
+  const { runTui } = await import('./tui/index.js');
+  const handle = await ensureTuiServer(options.server, options.startServer !== false);
+  try {
+    await runTui({ serverUrl: options.server, ...(options.project ? { projectId: options.project } : {}) });
+  } finally {
+    await handle.stop();
+  }
+});
 
 program.parseAsync(process.argv).catch((error: Error) => {
   console.error(`reprolens: ${error.message}`);

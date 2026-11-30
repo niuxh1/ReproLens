@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="ReproLens logo">
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#102A2E"/>
+  <path d="M17 13h19l11 11v27H17z" fill="#F7FBFA"/>
+  <path d="M36 13v11h11" fill="none" stroke="#A7F3E8" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M22 23h9M22 29h7" stroke="#8FA3AE" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="39" cy="39" r="10" fill="none" stroke="#2DD4BF" stroke-width="4"/>
+  <circle cx="39" cy="39" r="3.4" fill="#2DD4BF"/>
+  <path d="M47 47l5 5" stroke="#2DD4BF" stroke-width="4" stroke-linecap="round"/>
+</svg>
