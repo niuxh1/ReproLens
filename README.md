@@ -140,6 +140,8 @@ npm run desktop:dist:win  # Windows portable
 
 桌面端会启动独立的本地 API 子进程，将数据写入 Electron `userData/data`，并支持窗口、托盘、单实例和退出清理。打包时会携带当前 Node 运行时，避免要求终端用户另装 Node.js。
 
+直接下载 Windows portable：[ReproLens-0.3.0-win-x64.exe](https://github.com/niuxh1/ReproLens/releases/download/v0.3.0/ReproLens-0.3.0-win-x64.exe)
+
 ![ReproLens 桌面应用](docs/desktop-packaged-preview.png)
 
 ### 终端 TUI
@@ -148,6 +150,8 @@ npm run desktop:dist:win  # Windows portable
 npm run tui
 # 自动启动本地 API，并进入全屏终端控制台
 ```
+
+源码下载：[main.zip](https://github.com/niuxh1/ReproLens/archive/refs/heads/main.zip) · `git clone https://github.com/niuxh1/ReproLens.git`
 
 ![ReproLens 中文 TUI](docs/tui-preview.png)
 
