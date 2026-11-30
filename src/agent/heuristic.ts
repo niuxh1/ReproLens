@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { Analyzer, DiagnosisContext } from './analyzer.js';
 import type { AgentReportSummary, Claim, Diagnosis, Event, ExperimentPlan, Paper, Project, RepoSummary, Run } from '../domain/types.js';
+import { extractStructuredClaims } from '../tools/structure.js';
 
 const claimLine = /^\s*claim\s+([A-Za-z0-9_-]+)\s*[:：]\s*(.+)$/i;
 const metricBefore = /([-+]?(?:\d+(?:\.\d*)?|\.\d+))\s+(?:[A-Za-z-]+\s+){0,3}(errors?|tasks?|papers?|counts?|iterations?)\b/i;
@@ -15,6 +16,11 @@ const seedError = /seed\s*mismatch[^\n]*?expected\s+(\d+)[^\n]*?got\s+(\d+)/i;
 
 export class HeuristicAnalyzer implements Analyzer {
   async extractClaims(paper: Paper, _repo: RepoSummary): Promise<Claim[]> {
+    const structured = extractStructuredClaims(paper.text).map((claim) => ({
+      ...claim,
+      source: { ...claim.source, path: paper.source_path },
+    }));
+    if (structured.length > 0) return dedupeClaims(structured);
     const claims: Claim[] = [];
     const seenIds = new Set<string>();
     const lines = paper.text.split(/\r?\n/);

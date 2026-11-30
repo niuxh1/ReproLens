@@ -204,6 +204,10 @@ function printProjectResult(project: Project): void {
   console.log(`Runs:      ${project.runs?.length ?? 0}`);
   if (project.report?.package_path) console.log(`Report:    ${project.report.package_path}`);
   console.log(`Reflect:   ${project.reflections?.length ?? 0} round(s)`);
+  if (project.verification?.significance) console.log(`Sampling:  ${project.verification.significance} x ${project.verification.repeat_count ?? 1}`);
+  for (const reflection of project.reflections ?? []) {
+    if (reflection.attribution) console.log(`Attribution: ${reflection.attribution.primary} (${reflection.attribution.confidence})`);
+  }
   if (project.error) console.log(`Error:     ${project.error}`);
 }
 

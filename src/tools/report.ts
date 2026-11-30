@@ -188,7 +188,32 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
   } else {
     lines.push('尚未形成自主复现结论。', '');
   }
-  lines.push('## 三、规则核验结论', '');
+  lines.push('## 三、重复核验与统计意义', '');
+  if (verifications.some((item) => item.significance)) {
+    lines.push('| Claim | 重复次数 | 显著性 | 均值 | 极差 | 95% 区间 |', '| --- | ---: | --- | ---: | ---: | --- |');
+    for (const item of verifications) {
+      const ciLow = item.ci95?.[0];
+      const ciHigh = item.ci95?.[1];
+      const ciText = ciLow !== undefined && ciHigh !== undefined && Number.isFinite(ciLow) && Number.isFinite(ciHigh) ? `${formatNumber(ciLow)} ~ ${formatNumber(ciHigh)}` : '—';
+      const mean = item.mean;
+      const spread = item.spread;
+      const meanText = mean !== undefined && Number.isFinite(mean) ? formatNumber(mean) : '—';
+      const spreadText = spread !== undefined && Number.isFinite(spread) ? formatNumber(spread) : '—';
+      lines.push(`| ${item.claim_id} | ${item.repeat_count ?? 1} | ${item.significance === 'repeated' ? '重复验证' : '单次方向性'} | ${meanText} | ${spreadText} | ${ciText} |`);
+    }
+    lines.push('', '> 单次运行只能给出方向性判断；只有重复后仍稳定偏离，才支持“无法复现原始结果”的结论。', '');
+  } else {
+    lines.push('本次未启用重复核验，结论仅为单次方向性判断。', '');
+  }
+  if (project.paper.structure?.tables.length) {
+    lines.push('## 四、论文结构化证据', '');
+    for (const table of project.paper.structure.tables) {
+      lines.push(`### ${escapeMarkdown(table.caption)}`, '', `| ${table.columns.join(' | ')} |`, `| ${table.columns.map(() => '---').join(' | ')} |`);
+      for (const row of table.rows) lines.push(`| ${row.join(' | ')} |`);
+      lines.push('');
+    }
+  }
+  lines.push('## 五、规则核验结论', '');
   if (verifications.length === 0) {
     lines.push('该项目尚未记录规则核验结果。', '');
   } else {
@@ -210,7 +235,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
   if (report.assessment) {
     const assessment = report.assessment;
     lines.push(
-      '## 四、证据成熟度评估', '',
+      '## 六、证据成熟度评估', '',
       `> **证据成熟度评分：${assessment.score}/100 · ${assessment.grade} 级**`,
       '',
       '| 维度 | 得分 | 说明 |',
@@ -223,7 +248,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     );
   }
 
-  lines.push('## 五、实验主张', '');
+  lines.push('## 七、实验主张', '');
   if (selectedClaims.length) {
     for (const claim of selectedClaims) {
       lines.push(
@@ -248,7 +273,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push(`> 另有 ${candidateCount} 条未选中的候选主张保留在项目 JSON 与证据包中，未用于本次规则核验。`, '');
   }
 
-  lines.push('## 六、实验计划', '');
+  lines.push('## 八、实验计划', '');
   if (project.plans?.length) {
     for (const plan of project.plans) {
       lines.push(
@@ -268,7 +293,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push('尚未生成实验计划。', '');
   }
 
-  lines.push('## 七、运行记录与反思', '');
+  lines.push('## 九、运行记录与反思', '');
   if (project.runs?.length) {
     for (const run of project.runs) {
       lines.push(
@@ -292,17 +317,17 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push('尚未记录运行。', '');
   }
 
-  lines.push('## 八、自动反思与重试', '');
+  lines.push('## 十、自动反思、归因与重试', '');
   if (project.reflections?.length) {
-    lines.push('| 轮次 | Claim | 触发原因 | Agent 动作 | 根因 |', '| ---: | --- | --- | --- | --- |');
+    lines.push('| 轮次 | Claim | 触发原因 | 首要归因 | 置信度 | Agent 动作 | 根因 |', '| ---: | --- | --- | --- | --- | --- | --- |');
     for (const reflection of project.reflections) {
-      lines.push(`| ${reflection.attempt} | ${reflection.claim_id} | ${reflection.trigger} | ${reflection.action} | ${escapeMarkdown(reflection.root_cause)} |`);
+      lines.push(`| ${reflection.attempt} | ${reflection.claim_id} | ${reflection.trigger} | ${reflection.attribution?.primary ?? '—'} | ${reflection.attribution?.confidence ?? '—'} | ${reflection.action} | ${escapeMarkdown(reflection.root_cause)} |`);
     }
     lines.push('', `> 共进行 ${project.reflections.length} 轮反思；自动修改仅在补丁通过路径与安全校验后应用。`, '');
   } else {
     lines.push('本次流程未触发自动反思，或项目使用人工审批模式。', '');
   }
-  lines.push('## 九、补丁与自动/人工审批', '');
+  lines.push('## 十一、补丁与自动/人工审批', '');
   if (project.patch) {
     lines.push(
       `- 补丁状态：\`${project.patch.status}\``,
@@ -320,7 +345,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
 
   const notableEvents = events.filter((event) => event.type !== 'run_output');
   const outputEvents = events.filter((event) => event.type === 'run_output');
-  lines.push('## 十、关键事件日志', '');
+  lines.push('## 十二、关键事件日志', '');
   if (notableEvents.length) {
     for (const event of notableEvents) lines.push(`- \`#${event.seq}\` **${event.type}** — ${escapeMarkdown(event.message)}`);
     if (outputEvents.length) lines.push('', `> 运行过程共归档 ${outputEvents.length} 个流式输出块，全文保存在证据包中，不在报告正文重复展开。`);
@@ -329,7 +354,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
   }
   lines.push('');
 
-  lines.push('## 十一、证据索引', '');
+  lines.push('## 十三、证据索引', '');
   if (report.evidence?.length) {
     for (const evidence of report.evidence) {
       const size = evidence.size === undefined ? '' : ` · ${formatBytes(evidence.size)}`;

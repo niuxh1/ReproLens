@@ -15,6 +15,7 @@ export interface ExecutionRequest {
   timeoutMs: number;
   env?: Record<string, string>;
   signal?: AbortSignal;
+  checkpoint?: { resumeFrom: string; path: string };
 }
 
 export interface ExecutionResult {
@@ -37,6 +38,8 @@ export interface ExecutionResult {
   gpu: boolean;
   provider?: string;
   remoteJobId?: string;
+  resumed_from?: string;
+  checkpoint_path?: string;
 }
 
 export interface Runner {
@@ -116,6 +119,10 @@ export function buildExecutionEnv(request: ExecutionRequest): Record<string, str
   env.PYTHONIOENCODING = 'utf-8';
   env.PYTHONHASHSEED = String(request.seed);
   env.REPROLENS_SEED = String(request.seed);
+  if (request.checkpoint) {
+    env.REPROLENS_RESUME_FROM = request.checkpoint.resumeFrom;
+    env.REPROLENS_CHECKPOINT = request.checkpoint.path;
+  }
   for (const [key, value] of Object.entries(request.env ?? {})) {
     if (!key.trim() || /[=\0]/.test(key) || value.includes('\0')) continue;
     env[key] = value;

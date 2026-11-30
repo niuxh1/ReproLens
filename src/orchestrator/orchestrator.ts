@@ -6,10 +6,13 @@ import type { Analyzer } from '../agent/analyzer.js';
 import { HeuristicAnalyzer } from '../agent/heuristic.js';
 import type { AgentReportSummary } from '../domain/types.js';
 import type { CodeAgent, CodeAgentResult } from '../codeagent/code-agent.js';
-import type { Budget, Claim, Diagnosis, Event, ExperimentPlan, Operation, OperationKind, Paper, Project, ReflectionPolicy, ReflectionRecord, ReflectionTrigger, ReproductionConclusion, RepoSummary, Run, Verification } from '../domain/types.js';
+import type { Budget, Claim, Diagnosis, Event, ExperimentPlan, Operation, OperationKind, MatrixPolicy, Paper, Project, ReflectionPolicy, ReflectionRecord, ReflectionTrigger, ReproductionConclusion, RepoSummary, Run, Verification } from '../domain/types.js';
 import { canTransition, isTerminal, validateTransition, type Action } from '../domain/state.js';
 import { budgetWithDefaults, reflectionWithDefaults } from '../domain/types.js';
 import { decideReproductionConclusion } from '../tools/conclusion.js';
+import { JobQueue } from '../tools/job-queue.js';
+import { buildExperimentMatrix, evaluateMatrixClaim } from '../tools/matrix.js';
+import { attributeDivergence, buildInterventionPlan, selectNextIntervention } from '../tools/attribution.js';
 import type { Store } from '../store/store.js';
 import { StoreBusyError, StoreDuplicateError, StoreNotFoundError } from '../store/store.js';
 import { PatchManager } from '../tools/patch.js';
@@ -49,6 +52,7 @@ export interface CreateProjectInput {
   dataPath?: string;
   budget?: Partial<Budget>;
   reflection?: Partial<ReflectionPolicy>;
+  matrix?: MatrixPolicy;
 }
 
 interface JobHandle {
@@ -60,6 +64,11 @@ export class Orchestrator {
   private readonly jobs = new Map<string, JobHandle>();
   private readonly operationOwner = `orch_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   private codeAgent: CodeAgent | null = null;
+  private readonly queue = new JobQueue(1);
+  private checkpointByPlan = new Map<string, { resumeFrom: string; path: string }>();
+  private interventionRuns = new Set<string>();
+  private pendingIntervention = false;
+  private interventionPlanId = '';
 
   constructor(
     private readonly store: Store,
@@ -93,6 +102,7 @@ export class Orchestrator {
       evidence_dir: workspace.evidenceDir,
       budget: budgetWithDefaults(input.budget),
       reflection: reflectionWithDefaults(input.reflection),
+      ...(input.matrix ? { matrix: input.matrix } : {}),
       paper: emptyPaper(),
       repo: emptyRepo(),
       created_at: now,
@@ -447,7 +457,8 @@ export class Orchestrator {
         return this.failProject(project.id, error);
       }
       if (signal.aborted || project.stop_requested) return this.stopProject(project.id);
-      if (run.status !== 'succeeded') {
+      const wasIntervention = this.interventionRuns.has(run.run_id);
+      if (run.status !== 'succeeded' && !project.matrix && !wasIntervention) {
         const reflectionPolicy = this.reflectionPolicy(project);
         if (reflectionPolicy.enabled) {
           const decision = await this.reflectAndRecover(project, plan, run, 'run_failed', signal, diagnosis ?? undefined);
@@ -518,25 +529,62 @@ export class Orchestrator {
         await this.transition(project, 'run_failed', 'experiment failed; patch approval required');
         return project;
       }
+      if (run.status !== 'succeeded' && wasIntervention) {
+        project.current_plan_index = (project.current_plan_index ?? 0) + 1;
+        await this.save(project);
+        await this.appendEvent(project.id, 'intervention_completed', 'the single-variable intervention did not produce a usable result', {
+          run_id: run.run_id, status: run.status, exit_code: run.exit_code,
+        });
+        if ((project.current_plan_index ?? 0) < (project.plans?.length ?? 0)) {
+          await this.transition(project, 'next_plan', 'continuing after an inconclusive intervention');
+          continue;
+        }
+        await this.transition(project, 'verification_completed', 'all selected claims processed; generating report');
+        return this.finishReport(project);
+      }
+
+      if (wasIntervention) this.interventionRuns.delete(run.run_id);
+
+      const matrix = project.matrix
+        ? buildExperimentMatrix(plan, { seeds: project.matrix?.seeds, datasets: project.matrix?.datasets })
+        : null;
+      const matrixRuns: Run[] = [run];
+      if (matrix && matrix.cells.length > 1) {
+        for (const cell of matrix.cells.slice(1)) {
+          if (signal.aborted || project.stop_requested) return this.stopProject(project.id);
+          const extra = await this.runMatrixCell(project, plan, cell, signal);
+          matrixRuns.push(extra);
+        }
+      }
+
       await this.transition(project, 'run_succeeded', 'experiment succeeded; verifying metric');
-      const verification = verifyRun(plan, run);
+      const matrixResult = matrix
+        ? evaluateMatrixClaim(plan, matrixRuns)
+        : null;
+      const verification = matrixResult
+        ? this.verificationFromMatrix(plan, matrixRuns, matrixResult)
+        : verifyRun(plan, run);
       project.verifications = [...(project.verifications ?? []), verification];
       project.verification = verification;
       project.current_plan_index = (project.current_plan_index ?? 0) + 1;
       await this.save(project);
       await this.appendEvent(project.id, 'metric_verified', `rule-based verdict ${verification.verdict}`, {
         claim_id: verification.claim_id, verdict: verification.verdict, expected: verification.expected, observed: verification.observed,
+        repeat_count: verification.repeat_count ?? 1, significance: verification.significance ?? 'directional',
       });
+
       if (verification.verdict !== 'PASS' && this.reflectionPolicy(project).enabled) {
         const trigger = verification.verdict === 'DIFFERENT' ? 'metric_mismatch' : 'metric_unavailable';
         const decision = await this.reflectAndRecover(project, plan, run, trigger, signal, undefined, verification);
         if (decision === 'retry') {
           verification.superseded = true;
           project.verification = verification;
+          project.current_plan_index = Math.max(0, (project.current_plan_index ?? 1) - 1);
           await this.save(project);
           continue;
         }
         if (decision === 'manual_review') return project;
+        // Reflection concluded without a usable fix: keep the rule result and move on.
       }
       if ((project.current_plan_index ?? 0) < (project.plans?.length ?? 0)) {
         await this.transition(project, 'next_plan', 'continuing with next confirmed plan');
@@ -577,6 +625,15 @@ export class Orchestrator {
       await this.recordReflection(project, plan, run, trigger, diagnosed, 'concluded', '补丁预算已耗尽');
       await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because the patch budget was exhausted', { trigger, reason: 'patch_budget_exhausted' });
       return 'concluded';
+    }
+
+    let attribution: ReturnType<typeof attributeDivergence> | null = null;
+    if (verification) {
+      attribution = attributeDivergence(plan, run, verification);
+      await this.appendEvent(project.id, 'divergence_attributed', `primary divergence cause: ${attribution.primary}`, {
+        trigger, run_id: run.run_id, primary: attribution.primary, confidence: attribution.confidence,
+        evidence: attribution.evidence, candidates: attribution.candidates,
+      });
     }
 
     let diagnosis = diagnosed;
@@ -628,9 +685,28 @@ export class Orchestrator {
     }
 
     if (!diagnosis.patch_diff?.trim()) {
-      await this.recordReflection(project, plan, run, trigger, diagnosis, 'concluded', diagnosis.root_cause || '没有安全的代码补丁');
-      await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because no safe patch was available', {
+      if (attribution) {
+        const interventions = buildInterventionPlan(plan, attribution);
+        const next = selectNextIntervention(interventions);
+        if (next && (project.runs?.length ?? 0) < project.budget.max_runs) {
+          const planned = interventions.map((item) => ({ ...item, tested: item.id === next.id }));
+          await this.recordReflection(project, plan, run, trigger, diagnosis, 'auto_retry', `最小干预实验：仅改变 ${next.onlyVariable}`, undefined, attribution, planned);
+          await this.appendEvent(project.id, 'intervention_started', `running minimal intervention on ${next.onlyVariable}`, {
+            trigger, run_id: run.run_id, intervention_id: next.id, cause: next.cause, only_variable: next.onlyVariable,
+            expected_signal: next.expectedSignal, cost: next.cost,
+          });
+          plan.command = next.command;
+          this.pendingIntervention = true;
+          this.interventionPlanId = plan.id;
+          await this.transition(project, 'auto_retry', 'applying the next single-variable intervention');
+          await this.transition(project, 'retry_start', 'retrying the experiment with one changed variable');
+          return 'retry';
+        }
+      }
+      await this.recordReflection(project, plan, run, trigger, diagnosis, 'concluded', diagnosis.root_cause || '没有安全的代码补丁', undefined, attribution ?? undefined);
+      await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because no safe patch or intervention was available', {
         trigger, failure_class: diagnosis.failure_class, confidence: diagnosis.confidence,
+        ...(attribution ? { primary_cause: attribution.primary, candidates: attribution.candidates } : {}),
       });
       return 'concluded';
     }
@@ -654,7 +730,7 @@ export class Orchestrator {
     };
     project.patch_attempts = (project.patch_attempts ?? 0) + 1;
     project.error = '';
-    await this.recordReflection(project, plan, run, trigger, diagnosis, automatic ? 'auto_retry' : 'manual_review', automatic ? '安全补丁已自动应用并重试' : '补丁等待人工审批', patchId);
+    await this.recordReflection(project, plan, run, trigger, diagnosis, automatic ? 'auto_retry' : 'manual_review', automatic ? '安全补丁已自动应用并重试' : '补丁等待人工审批', patchId, attribution ?? undefined);
     await this.appendEvent(project.id, 'reflection_completed', automatic ? 'reflection produced a safe patch and scheduled an automatic retry' : 'reflection produced a patch for human review', {
       trigger, failure_class: diagnosis.failure_class, confidence: diagnosis.confidence, patch_id: patchId, files, action: automatic ? 'auto_retry' : 'manual_review',
     });
@@ -689,12 +765,17 @@ export class Orchestrator {
     action: 'auto_retry' | 'manual_review' | 'concluded',
     reason: string,
     patchId?: string,
+    attribution?: ReturnType<typeof attributeDivergence>,
+    interventions?: ReturnType<typeof buildInterventionPlan>,
   ): Promise<ReflectionRecord> {
     const record: ReflectionRecord = {
       reflection_id: newId('reflection'), claim_id: plan.claim_id, plan_id: plan.id, run_id: run.run_id,
       attempt: run.attempt, trigger, failure_class: diagnosis?.failure_class ?? 'unknown',
       root_cause: diagnosis?.root_cause ?? reason, confidence: diagnosis?.confidence ?? 'low', action, reason,
-      ...(patchId ? { patch_id: patchId } : {}), created_at: new Date().toISOString(),
+      ...(patchId ? { patch_id: patchId } : {}),
+      ...(attribution ? { attribution: { primary: attribution.primary, confidence: attribution.confidence, evidence: attribution.evidence, candidates: attribution.candidates } } : {}),
+      ...(interventions ? { interventions: interventions.map((item) => ({ id: item.id, cause: item.cause, only_variable: item.onlyVariable, command: item.command, expected_signal: item.expectedSignal, cost: item.cost, priority: item.priority, tested: Boolean(item.tested) })) } : {}),
+      created_at: new Date().toISOString(),
     };
     project.reflections = [...(project.reflections ?? []), record];
     await this.save(project);
@@ -709,6 +790,75 @@ export class Orchestrator {
       outcome: project.conclusion.outcome, basis: project.conclusion.basis, exhausted,
     });
     return this.failProject(project.id, new Error(reason));
+  }
+  private async runMatrixCell(project: Project, plan: ExperimentPlan, cell: { cell_id: string; seed: number; dataset?: string; command: string }, signal: AbortSignal): Promise<Run> {
+    if ((project.runs?.length ?? 0) >= project.budget.max_runs) throw new Error(`run budget exhausted after ${project.runs?.length ?? 0} attempt(s)`);
+    const runId = newId('run');
+    const cellPlan: ExperimentPlan = {
+      ...plan,
+      command: cell.command,
+      seed: cell.seed,
+      notes: `${plan.notes ?? ''} matrix cell ${cell.cell_id}`.trim(),
+    };
+    const chunkEvents: Array<{ stream: string; text: string }> = [];
+    const result = await this.queue.submit(this.runner, {
+      projectId: project.id, runId, workspace: project.workspace_path, evidenceDir: project.evidence_dir,
+      command: cellPlan.command, image: plan.image, workDir: plan.work_dir, seed: cell.seed,
+      timeoutMs: project.budget.max_seconds * 1000, signal,
+      onOutput: (stream, text) => {
+        if (text.trim()) void this.appendEvent(project.id, 'run_output', text, { run_id: runId, stream, matrix_cell: cell.cell_id }).catch(() => undefined);
+      },
+    }, { maxAttempts: 1 });
+    const runMetadata = extractRunMetadata(result.command, result.stdout, cell.seed);
+    const run: Run = {
+      run_id: runId, claim_id: plan.claim_id, plan_id: plan.id, attempt: (project.runs?.length ?? 0) + 1, runner: result.runner,
+      command: result.command, ...(result.image ? { image: result.image } : {}), work_dir: result.workDir, status: result.status,
+      exit_code: result.exitCode, started_at: result.startedAt, finished_at: result.finishedAt, duration_ms: result.durationMs,
+      ...(result.stdoutPath ? { stdout_path: result.stdoutPath } : {}), ...(result.stderrPath ? { stderrPath: result.stderrPath } : {}),
+      stdout: result.stdout, stderr: result.stderr, stdout_sha256: hashString(result.stdout), stderr_sha256: hashString(result.stderr),
+      stdout_truncated: result.stdoutTruncated, stderr_truncated: result.stderrTruncated, env: result.env,
+      gpu: result.gpu || runMetadata.gpu_detected, requested_seed: runMetadata.requested_seed, effective_seed: runMetadata.effective_seed,
+      seed_source: runMetadata.seed_source, gpu_detected: runMetadata.gpu_detected,
+      ...(runMetadata.gpu_device ? { gpu_device: runMetadata.gpu_device } : {}),
+      ...(result.provider ? { provider: result.provider } : {}), ...(result.remoteJobId ? { remote_job_id: result.remoteJobId } : {}),
+      ...(result.resumed_from ? { resumed_from: result.resumed_from } : {}), ...(result.checkpoint_path ? { checkpoint_path: result.checkpoint_path } : {}),
+      matrix_cell_id: cell.cell_id,
+    };
+    if (result.status === 'succeeded') {
+      try { run.metric = (await import('../tools/verify.js')).extractMetric(result.stdout, plan.metric_source); }
+      catch { run.metric = undefined; }
+    }
+    project.runs = [...(project.runs ?? []), run];
+    await this.save(project);
+    await this.appendEvent(project.id, 'run_completed', `matrix cell ${cell.cell_id} finished with status ${run.status}`, {
+      run_id: run.run_id, attempt: run.attempt, status: run.status, exit_code: run.exit_code, duration_ms: run.duration_ms,
+      matrix_cell_id: cell.cell_id, seed: cell.seed, ...(cell.dataset ? { dataset: cell.dataset } : {}),
+    });
+    return run;
+  }
+
+  private verificationFromMatrix(plan: ExperimentPlan, runs: Run[], result: ReturnType<typeof evaluateMatrixClaim>): Verification {
+    const latest = runs[runs.length - 1]!;
+    const boundRuns = runs.filter((run) => run.plan_id === plan.id);
+    const failed = boundRuns.some((run) => run.status !== 'succeeded' || run.exit_code !== 0);
+    return {
+      verification_id: `verify_${latest.run_id}`,
+      claim_id: plan.claim_id,
+      metric: plan.expected_metric,
+      expected: plan.expected_value,
+      observed: result.mean,
+      tolerance: plan.tolerance,
+      verdict: failed ? 'FAILED' : result.verdict,
+      rule: result.rule,
+      evidence: boundRuns.flatMap((run) => run.stdout_path ? [run.stdout_path] : []),
+      rule_version: 3,
+      repeat_count: result.repeat_count,
+      significance: result.significance,
+      mean: result.mean,
+      spread: result.spread,
+      ci95: result.ci95,
+      verified_at: new Date().toISOString(),
+    };
   }
   private async runPlan(project: Project, plan: ExperimentPlan, signal: AbortSignal): Promise<{ run: Run; diagnosis: Diagnosis | null }> {
     if ((project.runs?.length ?? 0) >= project.budget.max_runs) throw new Error(`run budget exhausted after ${project.runs?.length ?? 0} attempt(s)`);
@@ -742,20 +892,24 @@ export class Orchestrator {
       if (flushTimer) return;
       flushTimer = setTimeout(() => { flushTimer = null; void flushOutput(); }, 200);
     };
-    const result: ExecutionResult = await this.runner.execute({
+    const checkpoint = this.checkpointByPlan.get(plan.id);
+    const result: ExecutionResult = await this.queue.submit(this.runner, {
       projectId: project.id, runId, workspace: project.workspace_path, evidenceDir: project.evidence_dir,
       command: plan.command, image: plan.image, workDir: plan.work_dir, seed: plan.seed,
       timeoutMs: project.budget.max_seconds * 1000, signal,
+      ...(checkpoint ? { checkpoint } : {}),
       onOutput: (stream, text) => {
         if (stream === 'stdout') stdoutBuffer += text;
         else stderrBuffer += text;
         if (stdoutBuffer.length + stderrBuffer.length > 8192) void flushOutput();
         else scheduleFlush();
       },
-    });
+    }, { ...(checkpoint ? { checkpoint } : {}), maxAttempts: 1 });
     await new Promise<void>((resolve) => setImmediate(resolve));
     await flushOutput();
     const runMetadata = extractRunMetadata(result.command, result.stdout, plan.seed);
+    const emittedCheckpoint = extractCheckpoint(result.stdout);
+    if (emittedCheckpoint) this.checkpointByPlan.set(plan.id, emittedCheckpoint);
     const run: Run = {
       run_id: runId, claim_id: plan.claim_id, plan_id: plan.id, attempt: (project.runs?.length ?? 0) + 1, runner: result.runner, command: result.command,
       ...(result.image ? { image: result.image } : {}), work_dir: result.workDir, status: result.status, exit_code: result.exitCode,
@@ -767,6 +921,7 @@ export class Orchestrator {
       seed_source: runMetadata.seed_source, gpu_detected: runMetadata.gpu_detected,
       ...(runMetadata.gpu_device ? { gpu_device: runMetadata.gpu_device } : {}),
       ...(result.provider ? { provider: result.provider } : {}), ...(result.remoteJobId ? { remote_job_id: result.remoteJobId } : {}),
+      ...(result.resumed_from ? { resumed_from: result.resumed_from } : {}), ...(result.checkpoint_path ? { checkpoint_path: result.checkpoint_path } : {}),
     };
     if (result.status === 'succeeded') {
       try { run.metric = (await import('../tools/verify.js')).extractMetric(result.stdout, plan.metric_source); }
@@ -1035,6 +1190,13 @@ function emptyRepo(): RepoSummary {
   return { root: '', files: [], command_candidates: [], scanned_at: new Date().toISOString() };
 }
 
+function extractCheckpoint(stdout: string): { resumeFrom: string; path: string } | null {
+  const match = /(?:checkpoint|ckpt)\s*(?:saved|written)?\s*[:=]?\s*([^\s:]+(?:step-\d+)?)[^\S\n]*(?:->|at|to)?[^\S\n]*([^\s]+\.(?:pt|pth|ckpt|bin|safetensors))/i.exec(stdout);
+  if (match?.[1] && match[2]) return { resumeFrom: match[1], path: match[2] };
+  const step = /checkpoint[^\S\n]*(?:at[^\S\n]*)?(step-\d+)[^\S\n]*[:=][^\S\n]*([^\s]+)/i.exec(stdout);
+  if (step?.[1] && step[2]) return { resumeFrom: step[1], path: step[2] };
+  return null;
+}
 function claimByID(project: Project, claimId: string): Claim {
   return project.claims?.find((claim) => claim.claim_id === claimId) ?? {
     claim_id: claimId, text: '', metric: '', expected_value: 0, tolerance: { abs: 0, rel: 0 }, source: { path: '', line: 0 }, selected: false,

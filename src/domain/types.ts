@@ -9,6 +9,7 @@ export interface ClaimSource {
   path: string;
   line: number;
   quote?: string;
+  section?: string;
   page_number?: number;
   table?: string;
   figure?: string;
@@ -54,6 +55,13 @@ export interface Paper {
   pages?: PaperPage[];
   visuals?: PaperVisual[];
   visual_analysis?: VisualAnalysis[];
+  structure?: PaperStructureSummary;
+}
+
+export interface PaperStructureSummary {
+  sections: Array<{ heading: string; number?: string; start_line: number; end_line: number }>;
+  tables: Array<{ caption: string; columns: string[]; rows: string[][]; line: number }>;
+  figure_count: number;
 }
 
 export interface VisualAnalysis {
@@ -163,6 +171,9 @@ export interface Run {
   gpu_device?: string;
   provider?: string;
   remote_job_id?: string;
+  matrix_cell_id?: string;
+  checkpoint_path?: string;
+  resumed_from?: string;
 }
 
 export interface Diagnosis {
@@ -191,6 +202,10 @@ export interface PatchProposal {
   code_agent_summary?: string;
 }
 
+export interface MatrixPolicy {
+  seeds?: number[];
+  datasets?: string[];
+}
 export interface ReflectionPolicy {
   enabled: boolean;
   auto_apply_patches: boolean;
@@ -213,7 +228,29 @@ export interface ReflectionRecord {
   action: ReflectionAction;
   patch_id?: string;
   reason?: string;
+  attribution?: DivergenceAttributionRecord;
+  interventions?: InterventionRecord[];
   created_at: Timestamp;
+}
+
+export type DivergenceCause = 'randomness' | 'environment' | 'data' | 'hyperparameter' | 'implementation' | 'evaluation' | 'unknown';
+
+export interface DivergenceAttributionRecord {
+  primary: DivergenceCause;
+  confidence: 'high' | 'medium' | 'low';
+  evidence: string[];
+  candidates: Array<{ cause: DivergenceCause; confidence: 'high' | 'medium' | 'low'; reason: string }>;
+}
+
+export interface InterventionRecord {
+  id: string;
+  cause: DivergenceCause;
+  only_variable: string;
+  command: string;
+  expected_signal: string;
+  cost: 'low' | 'medium' | 'high';
+  priority: number;
+  tested: boolean;
 }
 
 export type ReproductionOutcome =
@@ -250,6 +287,11 @@ export interface Verification {
   rule_version?: number;
   note?: string;
   superseded?: boolean;
+  repeat_count?: number;
+  significance?: 'directional' | 'repeated';
+  mean?: number;
+  spread?: number;
+  ci95?: [number, number];
   verified_at: Timestamp;
 }
 
@@ -376,6 +418,7 @@ export interface Project {
   current_plan_index?: number;
   patch_attempts?: number;
   reflection?: ReflectionPolicy;
+  matrix?: MatrixPolicy;
   reflections?: ReflectionRecord[];
   conclusion?: ReproductionConclusion;
   report?: Report;

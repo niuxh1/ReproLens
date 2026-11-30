@@ -4,6 +4,26 @@
 
 ### Added
 
+- Experiment matrix: expand one claim into a bounded `seed x dataset` grid, then verify the aggregate (mean, spread, 95% interval) instead of a single sample.
+- Statistical significance for verification: `repeat_count` and `significance` (`directional` / `repeated`) are recorded on every `Verification`.
+- Stricter reproduction conclusion: `NOT_REPRODUCED` now requires a repeated, stable divergence; a single mismatch is downgraded to `INCONCLUSIVE`.
+- Job queue with bounded concurrency, observable snapshots, failure isolation, and per-job retries.
+- Checkpoint resume: runners receive `REPROLENS_RESUME_FROM` / `REPROLENS_CHECKPOINT`, and the orchestrator injects them on the next attempt when a checkpoint is detected in stdout.
+- Structured paper parsing: numbered sections, markdown tables, figure captions, and claim evidence locators (section / table / figure / line / quote).
+- Divergence attribution: classifies `randomness`, `environment`, `data`, `hyperparameter`, `evaluation`, and `implementation`.
+- Minimal interventions: one variable per intervention, ranked by confidence and cost, never touching the claim, tolerance, or metric definition.
+
+### Changed
+
+- Paper ingestion now stores a `structure` summary used by claim extraction and reports.
+- Reflection records carry attribution and intervention plans.
+- Reports include a reproducibility statistics table, structured evidence tables, and an attribution-aware reflection table.
+- Web new-run form exposes matrix seeds and datasets.
+
+## Unreleased
+
+### Added
+
 - Autonomous reflection after execution failure and after successful runs whose metric is missing or outside the paper tolerance.
 - Bounded reflection policy (`reflection.enabled`, `auto_apply_patches`, `max_rounds`) plus safety-validated automatic patch retry.
 - Deterministic reproduction conclusion: `REPRODUCED`, `PARTIALLY_REPRODUCED`, `NOT_REPRODUCED`, `INCONCLUSIVE`, `EXECUTION_FAILED`.

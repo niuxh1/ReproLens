@@ -99,9 +99,12 @@ Invalid state actions never mutate the project. They return `409` before any bac
   "repo_path": "C:\\research\\official-repo",
   "data_path": "C:\\research\\data",
   "budget": {"max_runs": 3, "max_seconds": 900, "max_patches": 2},
-  "reflection": {"enabled": true, "auto_apply_patches": true, "max_rounds": 2}
+  "reflection": {"enabled": true, "auto_apply_patches": true, "max_rounds": 2},
+  "matrix": {"seeds": [42, 43, 44], "datasets": ["main"]}
 }
 ```
+
+`matrix` expands one claim into a bounded `seed x dataset` grid (max 8 cells). Each cell runs independently and the claim is verified against the aggregate: mean, spread, 95% confidence interval, and repeat count. Verifications expose `repeat_count` and `significance` (`directional` for a single run, `repeated` for three or more).
 
 `reflection` controls autonomous failure/mismatch reflection and retry. `max_rounds` is bounded per project; `auto_apply_patches=false` keeps patches in `AWAITING_PATCH` for human approval.
 

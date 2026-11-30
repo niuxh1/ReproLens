@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, render, useApp, useInput, useStdout } from 'ink';
 import type { Event, Project } from '../domain/types.js';
 import { TuiApi, TuiApiError } from './api.js';
-import { eventMessageZh, eventPreview, eventTypeLabel, parseCommand, patchStatusLabel, runStatusLabel, stateLabelZh, stateTone, verdictLabel } from './helpers.js';
+import { eventMessageZh, eventPreview, eventTypeLabel, parseCommand, patchStatusLabel, runStatusLabel, significanceLabel, stateLabelZh, stateTone, verdictLabel } from './helpers.js';
 
 export interface TuiOptions {
   serverUrl: string;
@@ -262,6 +262,8 @@ function TuiApp({ api, initialProjectId }: { api: TuiApi; initialProjectId?: str
       </Text>
       <Text color={MUTED}>复现结论</Text>
       <Text bold color={current?.conclusion?.outcome === 'REPRODUCED' ? GREEN : current?.conclusion ? AMBER : MUTED}>{current?.conclusion?.label ?? '—'}</Text>
+      <Text color={MUTED}>核验方式</Text>
+      <Text color="white">{significanceLabel(current?.verification?.significance)} · {current?.verification?.repeat_count ?? 1} 次</Text>
       <Text color={MUTED}>反思轮次</Text>
       <Text color="white">{current?.reflections?.length ?? 0} 轮</Text>
       <Text color={MUTED}>核验结论</Text>

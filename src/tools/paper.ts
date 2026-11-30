@@ -6,6 +6,7 @@ import AdmZip from 'adm-zip';
 import { createCanvas } from '@napi-rs/canvas';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { Paper, PaperPage, PaperVisual } from '../domain/types.js';
+import { parsePaperStructure } from './structure.js';
 
 const MAX_PAPER_BYTES = 80 * 1024 * 1024;
 const MAX_PDF_PAGES = 100;
@@ -40,6 +41,7 @@ export async function parsePaper(path: string, options: ParsePaperOptions = {}):
   } else {
     throw new Error(`unsupported paper format ${JSON.stringify(ext)}`);
   }
+  const structure = parsePaperStructure(text);
   return {
     title: paperTitle(text),
     text,
@@ -49,6 +51,11 @@ export async function parsePaper(path: string, options: ParsePaperOptions = {}):
     parsed_at: new Date().toISOString(),
     ...(pages ? { pages } : {}),
     ...(visuals && visuals.length > 0 ? { visuals } : {}),
+    structure: {
+      sections: structure.sections.map((section) => ({ heading: section.heading, ...(section.number ? { number: section.number } : {}), start_line: section.start_line, end_line: section.end_line })),
+      tables: structure.tables,
+      figure_count: structure.figures.length,
+    },
   };
 }
 

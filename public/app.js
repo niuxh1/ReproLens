@@ -95,7 +95,7 @@ function bindGlobalEvents() {
   $('#enable-gpu').addEventListener('change', refreshNewRunChecks);
   $('#code-agent-enabled').addEventListener('change', () => { $('#code-agent-fields').hidden = !$('#code-agent-enabled').checked; refreshNewRunChecks(); });
   $('#code-agent-select').addEventListener('change', refreshCodeAgentFields);
-  ['#max-runs', '#max-seconds', '#max-patches', '#max-reflections'].forEach((selector) => $(selector).addEventListener('input', refreshNewRunChecks));
+  ['#max-runs', '#max-seconds', '#max-patches', '#max-reflections', '#matrix-seeds', '#matrix-datasets'].forEach((selector) => $(selector).addEventListener('input', refreshNewRunChecks));
   $('#auto-reflection').addEventListener('change', refreshNewRunChecks);
   $('#new-run-form').addEventListener('submit', (event) => { event.preventDefault(); void createProject(); });
   $('#select-claims-button').addEventListener('click', () => void selectClaims());
@@ -1063,6 +1063,8 @@ function refreshNewRunChecks() {
   $('#summary-gpu').textContent = $('#enable-gpu').checked ? '已启用' : '关闭';
   $('#summary-code-agent').textContent = codeAgent ? CODE_AGENT_LABELS[$('#code-agent-select').value] : '关闭';
   $('#summary-reflection').textContent = autoReflection ? `开启 · ${reflectionRounds} 轮` : '关闭';
+  const seedText = $('#matrix-seeds').value.trim();
+  $('#summary-matrix').textContent = seedText ? `${seedText.split(',').filter((item) => item.trim()).length} 个种子` : '单次运行';
   $('#max-reflections').disabled = !autoReflection;
   $('#summary-budget').textContent = `${runs} 次 / ${seconds} 秒`;
   const readiness = $('#creation-readiness');
@@ -1070,6 +1072,11 @@ function refreshNewRunChecks() {
   readiness.innerHTML = ready ? `${icon('check')}<p>材料已就绪。创建后将立即开始摄取与论文页面渲染。</p>` : `${icon('info')}<p>请提供论文 PDF 和代码仓库路径以创建实验。</p>`;
 }
 
+function parseMatrixPolicy() {
+  const seeds = $('#matrix-seeds').value.split(',').map((item) => Number(item.trim())).filter((value) => Number.isInteger(value) && value >= 0);
+  const datasets = $('#matrix-datasets').value.split(',').map((item) => item.trim()).filter(Boolean);
+  return { ...(seeds.length ? { seeds } : {}), ...(datasets.length ? { datasets } : {}) };
+}
 async function createProject() {
   const paperPath = $('#paper-path').value.trim();
   const repoPath = $('#repo-path').value.trim();

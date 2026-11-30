@@ -94,6 +94,9 @@ const EVENT_LABELS: Record<string, string> = {
   reflection_started: '自主反思开始',
   reflection_completed: '自主反思完成',
   conclusion_decided: '复现结论确定',
+  divergence_attributed: '差异归因完成',
+  intervention_started: '最小干预实验开始',
+  intervention_completed: '最小干预实验结束',
   patch_approved: '代码补丁已批准',
   patch_applied: '代码补丁已应用',
   patch_rejected: '代码补丁已拒绝',
@@ -119,6 +122,10 @@ export function runStatusLabel(status: string): string {
     running: '运行中',
   };
   return labels[status] ?? status;
+}
+
+export function significanceLabel(significance: string | undefined): string {
+  return significance === 'repeated' ? '重复验证' : '单次方向性';
 }
 
 export function verdictLabel(verdict: Verdict | string | undefined): string {
@@ -210,6 +217,9 @@ export function eventMessageZh(event: Pick<Event, 'type' | 'message' | 'data'>):
     case 'reflection_started': return 'Agent 正在分析失败或指标不一致的原因。';
     case 'reflection_completed': return 'Agent 已完成本轮反思，并决定下一步执行。';
     case 'conclusion_decided': return `自主复现结论：${textField(data, 'outcome') || message}`;
+    case 'divergence_attributed': return `差异归因：首要原因 ${textField(data, 'primary') || '未知'}（置信度 ${textField(data, 'confidence') || '未知'}）。`;
+    case 'intervention_started': return `开始最小干预实验：仅改变 ${textField(data, 'only_variable') || '单一变量'}。`;
+    case 'intervention_completed': return `最小干预实验结束：${message}`;
     case 'patch_approved': return '人工审批已通过，允许应用代码补丁。';
     case 'patch_applied': return '已应用获批代码补丁，准备重新运行实验。';
     case 'patch_rejected': return `代码补丁已被拒绝：${message}`;

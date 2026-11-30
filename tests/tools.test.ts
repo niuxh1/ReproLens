@@ -9,6 +9,7 @@ import { scanRepo } from '../src/tools/repo.js';
 import { Workspace } from '../src/tools/workspace.js';
 import { PatchManager } from '../src/tools/patch.js';
 import { createWorkspaceArchive } from '../src/tools/archive.js';
+import { buildExecutionEnv } from '../src/tools/runner.js';
 
 const dirs: string[] = [];
 async function tempDir(prefix: string): Promise<string> {
@@ -58,6 +59,15 @@ describe('paper ingestion', () => {
 });
 
 describe('workspace and repository scan', () => {
+  it('propagates checkpoint resume variables to the experiment environment', () => {
+    const env = buildExecutionEnv({
+      projectId: 'p', runId: 'r', workspace: '.', evidenceDir: '.', command: 'python run.py', workDir: '.', seed: 7, timeoutMs: 1000,
+      checkpoint: { resumeFrom: 'step-3', path: 'ckpt-3.pt' },
+    });
+    expect(env.REPROLENS_RESUME_FROM).toBe('step-3');
+    expect(env.REPROLENS_CHECKPOINT).toBe('ckpt-3.pt');
+    expect(env.REPROLENS_SEED).toBe('7');
+  });
   it('copies a repo and rejects traversal paths', async () => {
     const dataDir = await tempDir('reprolens-workspace-');
     const ws = await Workspace.create(dataDir, 'p1');

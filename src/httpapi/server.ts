@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { materializeDemo } from '../demo.js';
 import { IdempotencyConflictError, InvalidStateError, ProjectBusyError, ValidationError, type Orchestrator } from '../orchestrator/orchestrator.js';
 import { StoreBusyError, StoreConflictError, StoreDuplicateError, StoreNotFoundError } from '../store/store.js';
-import type { Budget, ReflectionPolicy } from '../domain/types.js';
+import type { Budget, MatrixPolicy, ReflectionPolicy } from '../domain/types.js';
 
 const publicRoot = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -35,6 +35,10 @@ const createProjectBody = z.object({
     enabled: z.boolean().optional(),
     auto_apply_patches: z.boolean().optional(),
     max_rounds: z.number().int().positive().optional(),
+  }).optional(),
+  matrix: z.object({
+    seeds: z.array(z.number().int()).max(8).optional(),
+    datasets: z.array(z.string().min(1)).max(8).optional(),
   }).optional(),
 }).strict();
 
@@ -113,6 +117,7 @@ export async function buildServer(orchestrator: Orchestrator, dataDir: string, s
       name: body.name, paperPath: body.paper_path, repoPath: body.repo_path, dataPath: body.data_path,
       budget: body.budget as Partial<Budget> | undefined,
       reflection: body.reflection as Partial<ReflectionPolicy> | undefined,
+      matrix: body.matrix as MatrixPolicy | undefined,
     });
     reply.header('etag', etagFor(project));
     return reply.code(201).send(project);

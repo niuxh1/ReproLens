@@ -204,7 +204,7 @@ describe('orchestrator', () => {
     expect(events.some((event) => event.type === 'conclusion_decided')).toBe(true);
   });
 
-  it('reflects on a metric mismatch and records a not-reproduced conclusion', async () => {
+  it('reflects on a metric mismatch and refuses a single-run NOT_REPRODUCED conclusion', async () => {
     const { orchestrator, dataDir } = await demoOrchestrator();
     const repoDir = join(dataDir, 'mismatch-repo');
     await mkdir(repoDir, { recursive: true });
@@ -221,10 +221,115 @@ describe('orchestrator', () => {
 
     expect(project.state).toBe('COMPLETED');
     expect(project.verification?.verdict).toBe('DIFFERENT');
-    expect(project.conclusion?.outcome).toBe('NOT_REPRODUCED');
+    expect(project.verification?.significance).toBe('directional');
+    expect(project.conclusion?.outcome).toBe('INCONCLUSIVE');
     expect(project.reflections?.some((item) => item.trigger === 'metric_mismatch' && item.action === 'concluded')).toBe(true);
     const events = await orchestrator.events(project.id);
     expect(events.some((event) => event.type === 'reflection_completed')).toBe(true);
     expect(events.some((event) => event.type === 'conclusion_decided')).toBe(true);
+  });
+
+  it('concludes NOT_REPRODUCED only when three seeds reproduce the same mismatch', async () => {
+    const { orchestrator, dataDir } = await demoOrchestrator();
+    const repoDir = join(dataDir, 'stable-mismatch-repo');
+    await mkdir(repoDir, { recursive: true });
+    await writeFile(join(repoDir, 'run.py'), 'import argparse\np = argparse.ArgumentParser()\np.add_argument("--seed", type=int, default=42)\na = p.parse_args()\nprint("accuracy=0.50")\n', 'utf8');
+    const paperPath = join(dataDir, 'stable-mismatch-paper.md');
+    await writeFile(paperPath, 'Claim C1: accuracy = 0.81 (tolerance ±0.01).\nRun: python run.py --seed 42\n', 'utf8');
+    let project = await orchestrator.createProject({
+      name: 'Stable mismatch', paperPath, repoPath: repoDir,
+      budget: { max_runs: 3, max_seconds: 30, max_patches: 2 },
+      reflection: { enabled: false },
+      matrix: { seeds: [42, 43, 44] },
+    });
+    project = await orchestrator.start(project.id);
+    project = await orchestrator.selectClaims(project.id, ['C1']);
+    project = await orchestrator.confirmPlan(project.id);
+
+    expect(project.verification?.verdict).toBe('DIFFERENT');
+    expect(project.verification?.significance).toBe('repeated');
+    expect(project.conclusion?.outcome).toBe('NOT_REPRODUCED');
+  });
+  it('runs a seed matrix and verifies the aggregate instead of a single sample', async () => {
+    const { orchestrator, dataDir } = await demoOrchestrator();
+    const paths = await materializeDemo(dataDir, 'matrix-project');
+    await writeFile(join(paths.repoPath, 'run_experiment.py'), [
+      '# Seed-correct synthetic experiment used to verify matrix aggregation.',
+      'import argparse',
+      'parser = argparse.ArgumentParser()',
+      'parser.add_argument("--seed", type=int, default=42)',
+      'parser.add_argument("--data", default="data.csv")',
+      'args = parser.parse_args()',
+      'accuracy = 0.80 + ((args.seed % 3) * 0.01)',
+      'print(f"accuracy={accuracy:.3f}")',
+      '',
+    ].join('\n'), 'utf8');
+    let project = await orchestrator.createProject({
+      name: 'Seed matrix', ...paths,
+      budget: { max_runs: 3, max_seconds: 30, max_patches: 1 },
+      reflection: { enabled: false },
+      matrix: { seeds: [42, 43, 44] },
+    });
+    project = await orchestrator.start(project.id);
+    project = await orchestrator.selectClaims(project.id, ['C1']);
+    project = await orchestrator.confirmPlan(project.id);
+
+    expect(project.state).toBe('COMPLETED');
+    expect(project.runs).toHaveLength(3);
+    expect(project.verification?.verdict).toBe('PASS');
+    expect(project.verification?.repeat_count).toBe(3);
+    expect(project.verification?.significance).toBe('repeated');
+    expect(project.conclusion?.outcome).toBe('REPRODUCED');
+  });
+
+  it('refuses NOT_REPRODUCED when a single run differs', async () => {
+    const { orchestrator, dataDir } = await demoOrchestrator();
+    const repoDir = join(dataDir, 'single-mismatch-repo');
+    await mkdir(repoDir, { recursive: true });
+    const paperPath = join(dataDir, 'single-mismatch-paper.md');
+    await writeFile(paperPath, 'Claim C1: accuracy = 0.81 (tolerance ±0.01).\nRun: python -c "print(\'accuracy=0.50\')"\n', 'utf8');
+    let project = await orchestrator.createProject({
+      name: 'Single mismatch', paperPath, repoPath: repoDir,
+      budget: { max_runs: 3, max_seconds: 30, max_patches: 1 },
+      reflection: { enabled: false },
+      matrix: { seeds: [42] },
+    });
+    project = await orchestrator.start(project.id);
+    project = await orchestrator.selectClaims(project.id, ['C1']);
+    project = await orchestrator.confirmPlan(project.id);
+
+    expect(project.verification?.verdict).toBe('INSUFFICIENT_EVIDENCE');
+    expect(project.verification?.significance).toBe('directional');
+    expect(project.conclusion?.outcome).toBe('INCONCLUSIVE');
+  });
+  it('attributes a divergence and runs a single-variable intervention before concluding', async () => {
+    const { orchestrator, dataDir } = await demoOrchestrator();
+    const repoDir = join(dataDir, 'attribution-repo');
+    await mkdir(repoDir, { recursive: true });
+    await writeFile(join(repoDir, 'run.py'), [
+      'import os',
+      'print(f"effective seed={os.environ.get(\'REPROLENS_SEED\')}")',
+      'print("accuracy=0.50")',
+      '',
+    ].join('\n'), 'utf8');
+    const paperPath = join(dataDir, 'attribution-paper.md');
+    await writeFile(paperPath, 'Claim C1: accuracy = 0.81 (tolerance ±0.01).\nRun: python run.py --seed 42\n', 'utf8');
+    let project = await orchestrator.createProject({
+      name: 'Attribution', paperPath, repoPath: repoDir,
+      budget: { max_runs: 3, max_seconds: 30, max_patches: 2 },
+      reflection: { enabled: true, auto_apply_patches: true, max_rounds: 2 },
+    });
+    project = await orchestrator.start(project.id);
+    project = await orchestrator.selectClaims(project.id, ['C1']);
+    project = await orchestrator.confirmPlan(project.id);
+
+    const reflection = project.reflections?.[0];
+    expect(reflection?.attribution).toBeTruthy();
+    expect(reflection?.attribution?.candidates.length).toBeGreaterThan(0);
+    expect(reflection?.interventions?.length).toBeGreaterThan(0);
+    expect(reflection?.interventions?.length).toBeGreaterThan(0);
+    expect(reflection?.interventions?.every((item) => item.command && item.expected_signal)).toBe(true);
+    const events = await orchestrator.events(project.id);
+    expect(events.some((event) => event.type === 'divergence_attributed')).toBe(true);
   });
 });

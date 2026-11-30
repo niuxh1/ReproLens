@@ -16,7 +16,7 @@ const OUTCOME_LABELS: Record<ReproductionOutcome, string> = {
 const OUTCOME_STATEMENTS: Record<ReproductionOutcome, string> = {
   REPRODUCED: '所有选中主张均通过确定性规则核验，当前证据支持复现论文原始结果。',
   PARTIALLY_REPRODUCED: '部分选中主张复现成功，但仍有关键主张与论文原始结果存在差异；不能判定整篇论文完全复现。',
-  NOT_REPRODUCED: '反思与受控重试未能复现论文原始结果：所有已完成核验的选中主张均存在数值差异。',
+  NOT_REPRODUCED: '在重复运行与受控重试后，所有已完成核验的选中主张均稳定偏离论文原始结果，当前证据支持无法复现原始结果。',
   INCONCLUSIVE: '当前运行或核验证据不足，无法判断论文原始结果是否可以复现。',
   EXECUTION_FAILED: '实验执行在反思与重试预算耗尽后仍然失败，当前无法验证论文原始结果。',
 };
@@ -39,11 +39,13 @@ export function decideReproductionConclusion(project: Project, options: Conclusi
   const executionFailed = options.executionFailed ?? project.state === 'FAILED';
   const exhausted = Boolean(options.exhausted);
 
+  const repeatedDifferent = relevant.filter((item) => item.verdict === 'DIFFERENT' && item.significance === 'repeated');
+  const directionalDifferent = relevant.filter((item) => item.verdict === 'DIFFERENT' && item.significance !== 'repeated');
   let outcome: ReproductionOutcome;
   if (expectedCount > 0 && passCount === expectedCount) outcome = 'REPRODUCED';
-  else if (verifiedCount < expectedCount) outcome = 'INCONCLUSIVE';
+  else if (verifiedCount < expectedCount || directionalDifferent.length > 0) outcome = 'INCONCLUSIVE';
   else if (passCount > 0) outcome = 'PARTIALLY_REPRODUCED';
-  else if (differentCount > 0 && insufficientCount === 0 && failedCount === 0) outcome = 'NOT_REPRODUCED';
+  else if (repeatedDifferent.length > 0 && differentCount === repeatedDifferent.length && insufficientCount === 0 && failedCount === 0) outcome = 'NOT_REPRODUCED';
   else if (executionFailed) outcome = 'EXECUTION_FAILED';
   else outcome = 'INCONCLUSIVE';
 

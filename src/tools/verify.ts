@@ -66,6 +66,8 @@ export function verifyRun(plan: ExperimentPlan, run: Run): Verification {
     verdict: 'INSUFFICIENT_EVIDENCE',
     rule: '',
     rule_version: 2,
+    repeat_count: 1,
+    significance: 'directional',
     verified_at: new Date().toISOString(),
   };
   if (run.status !== 'succeeded') {

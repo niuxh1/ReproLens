@@ -62,8 +62,8 @@ describe('report and reproduction package', () => {
     const paperPath = join(dir, 'paper.pdf');
     await writeFile(paperPath, '%PDF-1.4\n');
     const now = new Date().toISOString();
-    const first = { verification_id: 'v1', claim_id: 'C1', metric: 'accuracy', expected: 0.81, observed: 0.81, tolerance: { abs: 0.01, rel: 0 }, verdict: 'PASS' as const, rule: 'abs_error 0 <= 0.01', verified_at: now };
-    const second = { verification_id: 'v2', claim_id: 'C2', metric: 'loss', expected: 0.2, observed: 0.4, tolerance: { abs: 0.01, rel: 0 }, verdict: 'DIFFERENT' as const, rule: 'abs_error 0.2 <= 0.01', verified_at: now };
+    const first = { verification_id: 'v1', claim_id: 'C1', metric: 'accuracy', expected: 0.81, observed: 0.81, tolerance: { abs: 0.01, rel: 0 }, verdict: 'PASS' as const, rule: 'abs_error 0 <= 0.01', verified_at: now, repeat_count: 3, significance: 'repeated' as const };
+    const second = { verification_id: 'v2', claim_id: 'C2', metric: 'loss', expected: 0.2, observed: 0.4, tolerance: { abs: 0.01, rel: 0 }, verdict: 'DIFFERENT' as const, rule: 'abs_error 0.2 <= 0.01', verified_at: now, repeat_count: 3, significance: 'repeated' as const };
     const project: Project = {
       id: 'p_multi', name: 'Multi claim', state: 'COMPLETED', paper_path: paperPath, repo_path: dir, workspace_path: dir, evidence_dir: dir,
       budget: { max_runs: 3, max_seconds: 120, max_patches: 2 },
