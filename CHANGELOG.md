@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Autonomous reflection after execution failure and after successful runs whose metric is missing or outside the paper tolerance.
+- Bounded reflection policy (`reflection.enabled`, `auto_apply_patches`, `max_rounds`) plus safety-validated automatic patch retry.
+- Deterministic reproduction conclusion: `REPRODUCED`, `PARTIALLY_REPRODUCED`, `NOT_REPRODUCED`, `INCONCLUSIVE`, `EXECUTION_FAILED`.
+- Reflection records and decision events streamed to Web, TUI, reports, and evidence packages.
+- Web new-run controls for autonomous reflection and maximum reflection rounds.
+- TUI context fields for autonomous conclusion and reflection count.
+
+### Changed
+
+- Patch application now supports an audited automatic path (`patch_auto_approved`) while preserving manual approval mode.
+- Superseded verification attempts remain in the audit trail but are excluded from the current aggregate verdict.
+- Reports include an autonomous conclusion and a reflection/retry table.
+
 ## 0.3.0 - 2026-11-27
 
 ### Added

@@ -26,6 +26,8 @@ export const ACTIONS = [
   'start_execution',
   'run_succeeded',
   'run_failed',
+  'auto_retry',
+  'reflection_review',
   'approve_patch',
   'retry_start',
   'reject_patch',
@@ -45,10 +47,10 @@ const transitions: Partial<Record<State, Partial<Record<Action, State>>>> = {
   AWAITING_CLAIMS: { select_claims: 'AWAITING_PLAN' },
   AWAITING_PLAN: { confirm_plan: 'SANDBOX_READY' },
   SANDBOX_READY: { start_execution: 'EXECUTING' },
-  EXECUTING: { run_succeeded: 'VERIFYING', run_failed: 'AWAITING_PATCH' },
+  EXECUTING: { run_succeeded: 'VERIFYING', run_failed: 'AWAITING_PATCH', auto_retry: 'RETRYING', reflection_review: 'AWAITING_PATCH' },
   AWAITING_PATCH: { approve_patch: 'RETRYING', reject_patch: 'FAILED' },
   RETRYING: { retry_start: 'EXECUTING' },
-  VERIFYING: { next_plan: 'EXECUTING', verification_completed: 'REPORTING' },
+  VERIFYING: { next_plan: 'EXECUTING', verification_completed: 'REPORTING', auto_retry: 'RETRYING', reflection_review: 'AWAITING_PATCH' },
   REPORTING: { report_completed: 'COMPLETED' },
 };
 

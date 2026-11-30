@@ -1,4 +1,4 @@
-import type { Analyzer } from './analyzer.js';
+import type { Analyzer, DiagnosisContext } from './analyzer.js';
 import type { AgentReportSummary, Claim, Diagnosis, Event, ExperimentPlan, Paper, Project, RepoSummary, Run } from '../domain/types.js';
 
 export class FallbackAnalyzer implements Analyzer {
@@ -51,14 +51,14 @@ export class FallbackAnalyzer implements Analyzer {
     return summary;
   }
 
-  async diagnose(run: Run, repo: RepoSummary, workspace: string): Promise<Diagnosis> {
+  async diagnose(run: Run, repo: RepoSummary, workspace: string, context?: DiagnosisContext): Promise<Diagnosis> {
     if (this.primary) {
       try {
-        const diagnosis = await this.primary.diagnose(run, repo, workspace);
+        const diagnosis = await this.primary.diagnose(run, repo, workspace, context);
         if (diagnosis?.failure_class) {
           if (!diagnosis.patch_diff && this.secondary) {
             try {
-              const secondary = await this.secondary.diagnose(run, repo, workspace);
+              const secondary = await this.secondary.diagnose(run, repo, workspace, context);
               if (secondary.patch_diff) {
                 this.onFallback(new Error('primary diagnosis had no safe patch'));
                 return secondary;
@@ -75,6 +75,6 @@ export class FallbackAnalyzer implements Analyzer {
       }
     }
     if (!this.secondary) throw new Error('no analyzer available');
-    return this.secondary.diagnose(run, repo, workspace);
+    return this.secondary.diagnose(run, repo, workspace, context);
   }
 }

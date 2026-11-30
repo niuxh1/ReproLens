@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import type { Analyzer } from './analyzer.js';
+import type { Analyzer, DiagnosisContext } from './analyzer.js';
 import type { AgentReportSummary, Claim, Diagnosis, Event, ExperimentPlan, Paper, Project, RepoSummary, Run } from '../domain/types.js';
 
 const claimLine = /^\s*claim\s+([A-Za-z0-9_-]+)\s*[:：]\s*(.+)$/i;
@@ -98,6 +98,7 @@ export class HeuristicAnalyzer implements Analyzer {
   async summarizeReport(project: Project, events: Event[]): Promise<AgentReportSummary> {
     const now = new Date().toISOString();
     const verification = project.verification;
+    const conclusion = project.conclusion;
     const selectedClaims = (project.claims ?? []).filter((claim) => claim.selected);
     const run = project.runs?.[project.runs.length - 1];
     const failedRuns = (project.runs ?? []).filter((item) => item.status !== 'succeeded').length;
@@ -112,10 +113,11 @@ export class HeuristicAnalyzer implements Analyzer {
       `本次复现围绕「${project.name}」展开，目标是用原始论文、公开代码和受控执行环境，对论文中可测量的实验主张进行可审计的数值核验。`,
       '',
       '### 执行过程',
-      `项目共选择 ${selectedClaims.length || project.selected_claim_ids?.length || 0} 条实验主张，完成 ${project.runs?.length ?? 0} 次运行${failedRuns ? `，其中 ${failedRuns} 次失败后进入诊断/重试流程` : ''}。${run ? `最近一次运行使用 \`${run.runner}\` 执行器${run.gpu ? '并启用 GPU' : ''}，退出码为 ${run.exit_code}，耗时 ${run.duration_ms} ms。` : '尚未记录运行结果。'}`,
+      `项目共选择 ${selectedClaims.length || project.selected_claim_ids?.length || 0} 条实验主张，完成 ${project.runs?.length ?? 0} 次运行，执行 ${project.reflections?.length ?? 0} 轮自主反思${failedRuns ? `，其中 ${failedRuns} 次失败后进入诊断/重试流程` : ''}。${run ? `最近一次运行使用 \`${run.runner}\` 执行器${run.gpu ? '并启用 GPU' : ''}，退出码为 ${run.exit_code}，耗时 ${run.duration_ms} ms。` : '尚未记录运行结果。'}`,
       '',
       '### 结果与论文一致性',
       resultLine,
+      ...(conclusion ? [`自主复现结论：**${conclusion.label}**。${conclusion.statement}`] : []),
       '',
       '### 证据基础',
       `报告引用了原始论文 PDF、${evidencePages} 张论文页面图像、运行日志和规则核验快照；完整事件流共 ${events.length} 条。证据包中保留原始材料与运行输出，报告中的解释性文字不替代这些证据。`,
@@ -134,8 +136,41 @@ export class HeuristicAnalyzer implements Analyzer {
     };
   }
 
-  async diagnose(run: Run, _repo: RepoSummary, workspace: string): Promise<Diagnosis> {
+  async diagnose(run: Run, _repo: RepoSummary, workspace: string, context?: DiagnosisContext): Promise<Diagnosis> {
     const output = `${run.stderr ?? ''}\n${run.stdout ?? ''}`;
+    const verification = context?.verification;
+    if (verification && verification.verdict !== 'PASS') {
+      const planSeed = context?.plan?.seed;
+      const effectiveSeed = run.effective_seed;
+      if (planSeed !== undefined && effectiveSeed !== undefined && planSeed !== effectiveSeed) {
+        const foundForSeed = await findSeedPatch(workspace, effectiveSeed, planSeed);
+        if (foundForSeed) {
+          return {
+            failure_class: 'seed_mismatch',
+            root_cause: `The run used seed ${effectiveSeed} while the experiment plan requires seed ${planSeed}.`,
+            confidence: 'high',
+            patch_diff: foundForSeed.diff,
+            explanation: `Change ${foundForSeed.file} from SEED = ${effectiveSeed} to SEED = ${planSeed} without altering the data split or metric.`,
+          };
+        }
+      }
+      if (verification.verdict === 'DIFFERENT') {
+        return {
+          failure_class: 'metric_mismatch',
+          root_cause: `Observed ${verification.metric}=${verification.observed}, outside the paper expectation ${verification.expected} and tolerance.`,
+          confidence: 'high',
+          explanation: 'Do not change the paper expectation or tolerance. Inspect seeds, configuration, and run determinism before proposing any code-only fix.',
+          needs_code_agent: true,
+        };
+      }
+      return {
+        failure_class: 'metric_unavailable',
+        root_cause: 'The run completed but the target metric could not be established with sufficient evidence.',
+        confidence: 'medium',
+        explanation: 'Inspect the metric extraction rule and preserved stdout before retrying.',
+        needs_code_agent: true,
+      };
+    }
     if (run.status === 'timeout') {
       return {
         failure_class: 'timeout',

@@ -95,7 +95,8 @@ function bindGlobalEvents() {
   $('#enable-gpu').addEventListener('change', refreshNewRunChecks);
   $('#code-agent-enabled').addEventListener('change', () => { $('#code-agent-fields').hidden = !$('#code-agent-enabled').checked; refreshNewRunChecks(); });
   $('#code-agent-select').addEventListener('change', refreshCodeAgentFields);
-  ['#max-runs', '#max-seconds', '#max-patches'].forEach((selector) => $(selector).addEventListener('input', refreshNewRunChecks));
+  ['#max-runs', '#max-seconds', '#max-patches', '#max-reflections'].forEach((selector) => $(selector).addEventListener('input', refreshNewRunChecks));
+  $('#auto-reflection').addEventListener('change', refreshNewRunChecks);
   $('#new-run-form').addEventListener('submit', (event) => { event.preventDefault(); void createProject(); });
   $('#select-claims-button').addEventListener('click', () => void selectClaims());
   $('#approve-patch-button').addEventListener('click', () => void projectAction('approve'));
@@ -536,19 +537,25 @@ function renderPatch(project) {
 
 function renderVerification(project) {
   const panel = $('#verification-panel');
-  if (!project.verification) { panel.hidden = true; return; }
+  if (!project.verification && !project.conclusion) { panel.hidden = true; return; }
   panel.hidden = false;
   const verification = project.verification;
-  const criteria = verification.criteria_results ?? [];
-  $('#verdict-pill').textContent = verification.verdict;
-  $('#verdict-pill').className = `verdict ${verification.verdict.toLowerCase()}`;
-  $('#verification-body').innerHTML = `<div class="verdict-grid">
+  const conclusion = project.conclusion;
+  const criteria = verification?.criteria_results ?? [];
+  $('#verdict-pill').textContent = verification?.verdict ?? conclusion?.label ?? '—';
+  $('#verdict-pill').className = `verdict ${verification ? verification.verdict.toLowerCase() : 'neutral'}`;
+  const conclusionHtml = conclusion ? `<div class="autonomous-conclusion ${conclusion.outcome.toLowerCase()}">
+    <div class="autonomous-conclusion-head"><span>自主复现结论</span><strong>${escapeHtml(conclusion.label)}</strong></div>
+    <p>${escapeHtml(conclusion.statement)}</p>
+    <small>${escapeHtml(conclusion.basis)}</small>
+  </div>` : '';
+  const verificationHtml = verification ? `<div class="verdict-grid">
     <div><span>论文期望</span><strong>${formatNumber(verification.expected)}</strong></div>
     <div><span>实验观测</span><strong>${formatNumber(verification.observed)}</strong></div>
     <div><span>绝对容差</span><strong>±${formatNumber(verification.tolerance?.abs ?? 0)}</strong></div>
-  </div><div class="rule-line">${escapeHtml(verification.rule)}${verification.note ? ' · ' + escapeHtml(verification.note) : ''}</div>${criteria.length ? `<div class="criteria-results"><table><thead><tr><th>条件</th><th>规则</th><th>观测</th><th>结果</th></tr></thead><tbody>${criteria.map((criterion) => `<tr><td>${escapeHtml(criterion.metric)}</td><td>${escapeHtml(criterion.operator)} ${criterion.expected !== undefined ? formatNumber(criterion.expected) : `${formatNumber(criterion.lower ?? 0)}..${formatNumber(criterion.upper ?? 0)}`}</td><td>${criterion.observed === undefined ? '—' : formatNumber(criterion.observed)}</td><td><span class="verdict ${criterion.verdict.toLowerCase()}">${escapeHtml(criterion.verdict)}</span></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  </div><div class="rule-line">${escapeHtml(verification.rule)}${verification.note ? ' · ' + escapeHtml(verification.note) : ''}</div>${criteria.length ? `<div class="criteria-results"><table><thead><tr><th>条件</th><th>规则</th><th>观测</th><th>结果</th></tr></thead><tbody>${criteria.map((criterion) => `<tr><td>${escapeHtml(criterion.metric)}</td><td>${escapeHtml(criterion.operator)} ${criterion.expected !== undefined ? formatNumber(criterion.expected) : `${formatNumber(criterion.lower ?? 0)}..${formatNumber(criterion.upper ?? 0)}`}</td><td>${criterion.observed === undefined ? '—' : formatNumber(criterion.observed)}</td><td><span class="verdict ${criterion.verdict.toLowerCase()}">${escapeHtml(criterion.verdict)}</span></td></tr>`).join('')}</tbody></table></div>` : ''}` : '<div class="empty-state compact">尚未产生规则核验结果。</div>';
+  $('#verification-body').innerHTML = conclusionHtml + verificationHtml;
 }
-
 function renderPaperPages(project) {
   const pages = project.paper?.pages ?? [];
   $('#paper-tab-count').textContent = String(pages.length);
@@ -1046,6 +1053,8 @@ function refreshNewRunChecks() {
   const repo = $('#repo-path').value.trim();
   const runner = currentRunner();
   const codeAgent = $('#code-agent-enabled').checked;
+  const autoReflection = $('#auto-reflection').checked;
+  const reflectionRounds = $('#max-reflections').value;
   const runs = $('#max-runs').value;
   const seconds = $('#max-seconds').value;
   const ready = Boolean(paper && repo);
@@ -1053,6 +1062,8 @@ function refreshNewRunChecks() {
   $('#summary-runner').textContent = RUNNER_LABELS[runner] || runner;
   $('#summary-gpu').textContent = $('#enable-gpu').checked ? '已启用' : '关闭';
   $('#summary-code-agent').textContent = codeAgent ? CODE_AGENT_LABELS[$('#code-agent-select').value] : '关闭';
+  $('#summary-reflection').textContent = autoReflection ? `开启 · ${reflectionRounds} 轮` : '关闭';
+  $('#max-reflections').disabled = !autoReflection;
   $('#summary-budget').textContent = `${runs} 次 / ${seconds} 秒`;
   const readiness = $('#creation-readiness');
   readiness.className = `readiness ${ready ? 'ready' : 'warning'}`;
@@ -1074,7 +1085,7 @@ async function createProject() {
     };
     if (runner === 'ssh') patch.remote = { host: $('#ssh-host').value.trim(), port: Number($('#ssh-port').value), identity: $('#ssh-identity').value.trim(), baseDir: $('#ssh-base-dir').value.trim() };
     try { state.settings = await api('/api/v1/settings', { method: 'PUT', body: JSON.stringify(patch) }); } catch (error) { toast(`运行环境未应用：${error.message}`, 'error'); return; }
-    const project = await api('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: $('#project-name-input').value.trim(), paper_path: paperPath, repo_path: repoPath, data_path: $('#data-path').value.trim(), budget: { max_runs: Number($('#max-runs').value), max_seconds: Number($('#max-seconds').value), max_patches: Number($('#max-patches').value) } }) });
+    const project = await api('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: $('#project-name-input').value.trim(), paper_path: paperPath, repo_path: repoPath, data_path: $('#data-path').value.trim(), budget: { max_runs: Number($('#max-runs').value), max_seconds: Number($('#max-seconds').value), max_patches: Number($('#max-patches').value) }, reflection: { enabled: $('#auto-reflection').checked, auto_apply_patches: $('#auto-reflection').checked, max_rounds: Number($('#max-reflections').value) } }) });
     state.current = await api(`/api/v1/projects/${project.id}/start`, { method: 'POST', body: '{}' });
     await loadProjects(); setView('project'); renderProject(); subscribeProjectEvents(project.id); startProjectPolling();
     toast('复现实验已创建，材料摄取完成', 'ok');

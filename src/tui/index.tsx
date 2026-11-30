@@ -228,8 +228,9 @@ function TuiApp({ api, initialProjectId }: { api: TuiApi; initialProjectId?: str
           const message = isOutput ? eventPreview(event.message, 4, 600) : eventMessageZh(event);
           const eventLabel = eventTypeLabel(event.type);
           const color = event.type === 'workflow_failed' || event.type === 'code_agent_failed' ? RED
-            : event.type === 'metric_verified' || event.type === 'report_generated' ? GREEN
-            : event.type === 'patch_proposed' || event.type === 'patch_approved' ? AMBER
+            : event.type === 'metric_verified' || event.type === 'report_generated' || event.type === 'patch_auto_approved' ? GREEN
+            : event.type === 'patch_proposed' || event.type === 'patch_approved' || event.type === 'reflection_started' ? AMBER
+            : event.type === 'conclusion_decided' ? (event.data?.outcome === 'REPRODUCED' ? GREEN : AMBER)
             : MUTED;
           return (
             <Box key={`${event.id}-${event.seq}`} flexDirection="column" marginBottom={isOutput ? 1 : 0}>
@@ -259,6 +260,10 @@ function TuiApp({ api, initialProjectId }: { api: TuiApi; initialProjectId?: str
       <Text color={lastRun?.status === 'succeeded' ? GREEN : lastRun ? RED : MUTED}>
         {lastRun ? `${runStatusLabel(lastRun.status)} · 退出码 ${lastRun.exit_code}` : '—'}
       </Text>
+      <Text color={MUTED}>复现结论</Text>
+      <Text bold color={current?.conclusion?.outcome === 'REPRODUCED' ? GREEN : current?.conclusion ? AMBER : MUTED}>{current?.conclusion?.label ?? '—'}</Text>
+      <Text color={MUTED}>反思轮次</Text>
+      <Text color="white">{current?.reflections?.length ?? 0} 轮</Text>
       <Text color={MUTED}>核验结论</Text>
       <Text bold color={current?.verification?.verdict === 'PASS' ? GREEN : current?.verification?.verdict ? AMBER : MUTED}>
         {verdictLabel(current?.verification?.verdict)}

@@ -83,6 +83,18 @@ describe('HTTP API', () => {
     const current = await server.inject({ method: 'GET', url: `/api/v1/projects/${project.id}` });
     expect(current.json()).toMatchObject({ state: 'AWAITING_CLAIMS' });
   });
+  it('accepts an explicit autonomous reflection policy', async () => {
+    const server = await app();
+    const created = await server.inject({
+      method: 'POST', url: '/api/v1/projects',
+      payload: {
+        name: 'Reflection policy', paper_path: resolve('assets/demo/paper.md'), repo_path: resolve('assets/demo/repo'),
+        reflection: { enabled: false, auto_apply_patches: false, max_rounds: 1 },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().reflection).toMatchObject({ enabled: false, auto_apply_patches: false, max_rounds: 1 });
+  });
 });
 describe('project evidence preview', () => {
   it('serves a contained page image and rejects unsafe paths', async () => {
@@ -105,7 +117,7 @@ describe('project evidence preview', () => {
 describe('streaming execution transcript', () => {
   it('emits stdout chunks while a command is running', async () => {
     const server = await app();
-    const created = await server.inject({ method: 'POST', url: '/api/v1/projects', payload: { paper_path: resolve('assets/demo/paper.md'), repo_path: resolve('assets/demo/repo') } });
+    const created = await server.inject({ method: 'POST', url: '/api/v1/projects', payload: { paper_path: resolve('assets/demo/paper.md'), repo_path: resolve('assets/demo/repo'), reflection: { enabled: false } } });
     const project = created.json() as { id: string };
     await server.inject({ method: 'POST', url: `/api/v1/projects/${project.id}/start`, payload: {} });
     await server.inject({ method: 'POST', url: `/api/v1/projects/${project.id}/claims`, payload: { claim_ids: ['C1'] } });
@@ -177,12 +189,12 @@ describe('accepted background operations', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const projectResponse = await server.inject({ method: 'GET', url: `/api/v1/projects/${project.id}` });
       current = projectResponse.json() as { state?: string };
-      if (current.state === 'AWAITING_PATCH') break;
+      if (current.state === 'COMPLETED' || current.state === 'AWAITING_PATCH') break;
     }
-    expect(current.state).toBe('AWAITING_PATCH');
+    expect(['COMPLETED', 'AWAITING_PATCH']).toContain(current.state);
     const replay = await server.inject({ method: 'POST', url: `/api/v1/projects/${project.id}/plan/confirm`, payload: {}, headers });
     expect(replay.statusCode).toBe(200);
-    expect(replay.json()).toMatchObject({ project_id: project.id, state: 'AWAITING_PATCH' });
+    expect(replay.json()).toMatchObject({ project_id: project.id, state: current.state });
     const operations = await server.inject({ method: 'GET', url: `/api/v1/projects/${project.id}/operations` });
     expect((operations.json() as Array<{ kind: string }>).filter((operation) => operation.kind === 'confirm_plan')).toHaveLength(1);
   });

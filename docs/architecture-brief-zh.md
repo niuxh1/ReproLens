@@ -17,9 +17,9 @@
 |---|---|
 | 让大模型直接判断“复现成功” | 最终 verdict 只由 TypeScript 规则计算，模型不能写 PASS |
 | 只看代码能否运行 | 要求论文主张、运行绑定、规则快照三层证据同时成立 |
-| 失败就结束 | 失败 → 诊断 → 代码 Agent 实现 → 人工审批 → 重试 |
+| 失败就结束 | 失败 / 指标不一致 → 反思 → 根因诊断 → 安全补丁 → 自动重试（可切人工审批） |
 | 只有一个最终结果 | 全程事件流 + 证据 ZIP（含 checksums 与 workspace 快照） |
-| 模型可以改代码“凑结果” | CodeAgent 只能在隔离副本产出 diff，补丁必须人工批准 |
+| 模型可以改代码“凑结果” | CodeAgent 只能在隔离副本产出 diff，补丁需通过安全校验后自动应用或人工批准 |
 
 ---
 
@@ -44,8 +44,10 @@
 唯一有权推进项目状态、消耗预算、写入 `state_changed` 的组件。
 
 - **确定性状态机**：状态转移表写死在 `src/domain/state.ts`，非法转移返回 409 且不修改项目。
-- **预算 / 重试**：`max_runs`、`max_seconds`、`max_patches` 三重预算，防止无限修复循环。
-- **人工审批**：补丁必须人类批准后才能应用。
+- **预算 / 重试**：`max_runs`、`max_seconds`、`max_patches` 与 `reflection.max_rounds` 防止无限修复循环。
+- **自主反思**：执行失败、指标缺失或指标不一致都会触发根因分析、安全补丁与同计划重试。
+- **自主复现结论**：规则结果、反思轮次和预算状态确定性映射为复现成功 / 部分复现 / 无法复现 / 证据不足 / 执行失败。
+- **审批模式**：默认自动应用通过安全校验的补丁；`auto_apply_patches=false` 时回到人工审批。
 - **幂等 + 租约**：后台操作带 `Idempotency-Key`、`request_hash`、`lease_owner`、心跳与过期回收。
 - **崩溃恢复**：服务重启后只废弃过期租约，把中断项目标记为 FAILED 并留事件。
 
@@ -81,7 +83,7 @@
 5. **核验**：规则计算 verdict，写入 `Verification`（含 expected / observed / tolerance / rule / criteria_results）。
 6. **交付**：主 Agent 总结事实，生成中文报告与证据包。
 
-人工介入点有两个：**选择/校正 claim** 和 **确认计划**；失败路径上还有第三个：**审批补丁**。
+人工介入点有两个：**选择/校正 claim** 和 **确认计划**；失败路径的补丁审批可配置为自动或人工。
 
 ---
 
@@ -102,17 +104,22 @@ CREATED
   → COMPLETED          终态
 ```
 
-### 失败分支（含人工审批）
+### 失败与指标不一致分支（反思循环）
 
 ```text
-EXECUTING --run_failed--> AWAITING_PATCH
+EXECUTING --run_failed--> REFLECT
+VERIFYING --metric_mismatch / metric_unavailable--> REFLECT
+REFLECT --auto_retry (安全补丁)--> RETRYING
+REFLECT --manual_review--> AWAITING_PATCH
+REFLECT --concluded (无补丁/预算耗尽)--> REPORTING / FAILED
 AWAITING_PATCH --approve_patch--> RETRYING
 RETRYING --retry_start--> EXECUTING
 AWAITING_PATCH --reject_patch--> FAILED
 ```
 
-- 失败运行先由 Analyzer 诊断；若已有安全 `patch_diff` 直接进入待审批；若 `needs_code_agent` 且配置了 CodeAgent，则委派给代码 Agent 在隔离副本中生成 diff。
-- **补丁必须人工批准**，`PatchManager` 会拒绝路径穿越、symlink、删除、重命名、二进制 diff。
+- 失败运行或指标不一致先由 Analyzer 反思根因；若已有安全 `patch_diff` 直接进入补丁流程；若 `needs_code_agent` 且配置了 CodeAgent，则委派给代码 Agent 在隔离副本中生成 diff。
+- 自动模式会校验补丁后应用并重试同一实验计划；人工模式进入 `AWAITING_PATCH`。循环受反思轮次、补丁数量和运行次数共同约束。
+- **补丁必须通过安全门**，`PatchManager` 会拒绝路径穿越、symlink、删除、重命名、二进制 diff；审批方式可配置。
 
 ### 多 claim 与终态控制
 
@@ -135,9 +142,10 @@ VERIFYING --verification_completed--> REPORTING
 2. **Run 绑定**：每次运行绑定 `claim_id` / `plan_id`，记录 `exit_code`、`stdout_sha256`、是否截断。
 3. **规则快照**：`expected / observed / tolerance / operator / criteria / rule_version` 全部落盘。
 4. **聚合结论**：`FAILED > DIFFERENT > INSUFFICIENT_EVIDENCE > PASS`，只有全部选中 claim 都 PASS 才聚合为 PASS。
-5. **证据成熟度**：0–100 分 + A/B/C/D 等级，是“证据完备度”，**不是 verdict**。单次成功运行最高 60 分（C），本机执行最高 65 分。
-6. **人工门**：`AWAITING_PATCH` 必须人工批准。
-7. **安全边界**：默认仅 loopback；Docker 使用 no-network / cap-drop / no-new-privileges；SSH 做 work_dir 包含性校验。
+5. **自主结论**：进一步映射为 `REPRODUCED / PARTIALLY_REPRODUCED / NOT_REPRODUCED / INCONCLUSIVE / EXECUTION_FAILED`。
+6. **证据成熟度**：0–100 分 + A/B/C/D 等级，是“证据完备度”，**不是 verdict**。单次成功运行最高 60 分（C），本机执行最高 65 分。
+7. **审批门**：自动模式只允许通过安全校验的补丁；人工模式在 `AWAITING_PATCH` 等待批准。
+8. **安全边界**：默认仅 loopback；Docker 使用 no-network / cap-drop / no-new-privileges；SSH 做 work_dir 包含性校验。
 
 **fail-closed 规则**（可以放在“严谨性”页）：
 
@@ -172,7 +180,7 @@ VERIFYING --verification_completed--> REPORTING
 | 4 | 五层职责 | 输入 / 交互 / 编排 / 能力 / 证据，逐层一句话 |
 | 5 | 执行主流程 | 六步流程 + 三个人工介入点 |
 | 6 | 项目状态机 | 插入架构图底部状态机 |
-| 7 | 失败与自修复 | 诊断 → CodeAgent → 人工审批 → 重试；预算三重上限 |
+| 7 | 失败与自修复 | 失败 / 指标不一致 → 反思 → 安全补丁 → 自动或人工重试；轮次预算上限 |
 | 8 | 证据链与治理 | 右侧七点 + fail-closed 规则 |
 | 9 | 真实案例 | Grokfast 910 vs 900，PASS，60/C |
 | 10 | 安全边界 | loopback、Docker 隔离、SSH 校验、PatchManager |
@@ -186,7 +194,8 @@ VERIFYING --verification_completed--> REPORTING
 - “ReproLens 把大模型的能力放进一个可验证、可审批、可恢复、可交付证据的状态机里。”
 - “模型可以提出主张、计划和补丁，但不能写最终 verdict。”
 - “论文页面图像作为视觉证据保留，而不是被粗暴转成文字。”
-- “代码 Agent 只返回 diff，补丁必须人工批准后才能应用。”
+- “代码 Agent 只返回 diff，补丁通过安全校验后可由 Agent 自动应用，也可切换人工审批。”
+- “Agent 会在失败和指标不一致时反思并重试，但最终是否复现由规则结果与预算状态共同决定。”
 - “最终结论由确定性规则计算，缺失证据一律 fail closed。”
 - “证据成熟度衡量证据完备度，不等同于统计意义上的可复现性。”
 

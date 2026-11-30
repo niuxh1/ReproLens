@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { AgentReportSummary, Event, EvidenceRef, Project, Report, Verdict } from '../domain/types.js';
 import { aggregateVerdict, assessReproducibility } from './assessment.js';
+import { decideReproductionConclusion } from './conclusion.js';
 
 const VERDICT_LABELS: Record<Verdict, string> = {
   PASS: '通过（PASS）',
@@ -19,6 +20,7 @@ export async function buildReport(project: Project, events: Event[], agentSummar
   const verifications = project.verifications?.length ? project.verifications : project.verification ? [project.verification] : [];
   const selectedClaimIds = project.selected_claim_ids?.length ? project.selected_claim_ids : undefined;
   const aggregate = aggregateVerdict(verifications, selectedClaimIds);
+  const conclusion = project.conclusion ?? decideReproductionConclusion(project, { exhausted: false });
   const summary = aggregate
     ? `聚合规则核验结果：${VERDICT_LABELS[aggregate.verdict]}。共核验 ${verifications.length} 条主张；聚合规则为 ${aggregate.rule}。`
     : '该项目尚未产生规则核验结论。';
@@ -27,6 +29,7 @@ export async function buildReport(project: Project, events: Event[], agentSummar
     generated_at: now,
     summary,
     markdown: '',
+    conclusion,
     evidence: await reportEvidence(project),
     assessment: assessReproducibility(project, events),
     ...(aggregate ? { aggregate_verdict: aggregate.verdict, aggregate_rule: aggregate.rule } : {}),
@@ -169,7 +172,23 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push('主 Agent 总结尚未生成。请在主工作区点击“重新生成主 Agent 总结”。', '');
   }
 
-  lines.push('## 二、规则核验结论', '');
+  lines.push('## 二、自主复现结论', '');
+  if (report.conclusion) {
+    lines.push(
+      `> **${report.conclusion.label}**`,
+      '',
+      report.conclusion.statement,
+      '',
+      `- 判定依据：${report.conclusion.basis}`,
+      `- 反思轮次：\`${report.conclusion.reflection_rounds}\``,
+      `- 运行次数：\`${report.conclusion.attempts}\``,
+      `- 是否耗尽反思/重试预算：${report.conclusion.exhausted ? '是' : '否'}`,
+      '',
+    );
+  } else {
+    lines.push('尚未形成自主复现结论。', '');
+  }
+  lines.push('## 三、规则核验结论', '');
   if (verifications.length === 0) {
     lines.push('该项目尚未记录规则核验结果。', '');
   } else {
@@ -181,7 +200,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
       '',
       '| Claim | 指标 | 期望 | 观测 | 绝对误差 | 容差 | Verdict |',
       '| --- | --- | ---: | ---: | ---: | --- | --- |',
-      ...verifications.map((item) => `| ${item.claim_id} | ${item.metric} | ${formatNumber(item.expected)} | ${formatNumber(item.observed)} | ${formatNumber(Math.abs(item.observed - item.expected))} | abs=${item.tolerance.abs}; rel=${item.tolerance.rel} | ${item.verdict} |`),
+      ...verifications.map((item) => `| ${item.claim_id} | ${item.metric} | ${formatNumber(item.expected)} | ${formatNumber(item.observed)} | ${formatNumber(Math.abs(item.observed - item.expected))} | abs=${item.tolerance.abs}; rel=${item.tolerance.rel} | ${item.verdict}${item.superseded ? '（已被后续重试取代）' : ''} |`),
       '',
       `${report.summary}`,
       '',
@@ -191,7 +210,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
   if (report.assessment) {
     const assessment = report.assessment;
     lines.push(
-      '## 三、证据成熟度评估', '',
+      '## 四、证据成熟度评估', '',
       `> **证据成熟度评分：${assessment.score}/100 · ${assessment.grade} 级**`,
       '',
       '| 维度 | 得分 | 说明 |',
@@ -204,7 +223,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     );
   }
 
-  lines.push('## 四、实验主张', '');
+  lines.push('## 五、实验主张', '');
   if (selectedClaims.length) {
     for (const claim of selectedClaims) {
       lines.push(
@@ -229,7 +248,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push(`> 另有 ${candidateCount} 条未选中的候选主张保留在项目 JSON 与证据包中，未用于本次规则核验。`, '');
   }
 
-  lines.push('## 五、实验计划', '');
+  lines.push('## 六、实验计划', '');
   if (project.plans?.length) {
     for (const plan of project.plans) {
       lines.push(
@@ -249,7 +268,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push('尚未生成实验计划。', '');
   }
 
-  lines.push('## 六、运行记录', '');
+  lines.push('## 七、运行记录与反思', '');
   if (project.runs?.length) {
     for (const run of project.runs) {
       lines.push(
@@ -273,7 +292,17 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
     lines.push('尚未记录运行。', '');
   }
 
-  lines.push('## 七、补丁与人工审批', '');
+  lines.push('## 八、自动反思与重试', '');
+  if (project.reflections?.length) {
+    lines.push('| 轮次 | Claim | 触发原因 | Agent 动作 | 根因 |', '| ---: | --- | --- | --- | --- |');
+    for (const reflection of project.reflections) {
+      lines.push(`| ${reflection.attempt} | ${reflection.claim_id} | ${reflection.trigger} | ${reflection.action} | ${escapeMarkdown(reflection.root_cause)} |`);
+    }
+    lines.push('', `> 共进行 ${project.reflections.length} 轮反思；自动修改仅在补丁通过路径与安全校验后应用。`, '');
+  } else {
+    lines.push('本次流程未触发自动反思，或项目使用人工审批模式。', '');
+  }
+  lines.push('## 九、补丁与自动/人工审批', '');
   if (project.patch) {
     lines.push(
       `- 补丁状态：\`${project.patch.status}\``,
@@ -291,7 +320,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
 
   const notableEvents = events.filter((event) => event.type !== 'run_output');
   const outputEvents = events.filter((event) => event.type === 'run_output');
-  lines.push('## 八、关键事件日志', '');
+  lines.push('## 十、关键事件日志', '');
   if (notableEvents.length) {
     for (const event of notableEvents) lines.push(`- \`#${event.seq}\` **${event.type}** — ${escapeMarkdown(event.message)}`);
     if (outputEvents.length) lines.push('', `> 运行过程共归档 ${outputEvents.length} 个流式输出块，全文保存在证据包中，不在报告正文重复展开。`);
@@ -300,7 +329,7 @@ export function renderReportMarkdown(project: Project, events: Event[], report: 
   }
   lines.push('');
 
-  lines.push('## 九、证据索引', '');
+  lines.push('## 十一、证据索引', '');
   if (report.evidence?.length) {
     for (const evidence of report.evidence) {
       const size = evidence.size === undefined ? '' : ` · ${formatBytes(evidence.size)}`;

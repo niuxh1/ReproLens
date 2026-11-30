@@ -90,6 +90,10 @@ const EVENT_LABELS: Record<string, string> = {
   code_agent_failed: '代码 Agent 执行失败',
   code_agent_proposed: '代码 Agent 已生成实现',
   patch_proposed: '代码补丁待审批',
+  patch_auto_approved: '代码补丁已自动批准',
+  reflection_started: '自主反思开始',
+  reflection_completed: '自主反思完成',
+  conclusion_decided: '复现结论确定',
   patch_approved: '代码补丁已批准',
   patch_applied: '代码补丁已应用',
   patch_rejected: '代码补丁已拒绝',
@@ -202,6 +206,10 @@ export function eventMessageZh(event: Pick<Event, 'type' | 'message' | 'data'>):
     case 'code_agent_failed': return `代码 Agent 执行失败：${message}`;
     case 'code_agent_proposed': return '代码 Agent 已生成候选实现，等待转换为可审批补丁。';
     case 'patch_proposed': return '已生成最小代码补丁，等待人工审批。';
+    case 'patch_auto_approved': return '安全校验通过的代码补丁已由自主反思自动批准。';
+    case 'reflection_started': return 'Agent 正在分析失败或指标不一致的原因。';
+    case 'reflection_completed': return 'Agent 已完成本轮反思，并决定下一步执行。';
+    case 'conclusion_decided': return `自主复现结论：${textField(data, 'outcome') || message}`;
     case 'patch_approved': return '人工审批已通过，允许应用代码补丁。';
     case 'patch_applied': return '已应用获批代码补丁，准备重新运行实验。';
     case 'patch_rejected': return `代码补丁已被拒绝：${message}`;

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import type { Analyzer } from './analyzer.js';
+import type { Analyzer, DiagnosisContext } from './analyzer.js';
 import type { AgentReportSummary, Claim, Diagnosis, Event, ExperimentPlan, Paper, Project, RepoSummary, Run, VerificationCriterion } from '../domain/types.js';
 import { aggregateVerdict } from '../tools/assessment.js';
 
@@ -195,12 +195,13 @@ export class OpenAICompatibleAnalyzer implements Analyzer {
     };
   }
 
-  async diagnose(run: Run, _repo: RepoSummary, _workspace: string): Promise<Diagnosis> {
+  async diagnose(run: Run, _repo: RepoSummary, _workspace: string, context?: DiagnosisContext): Promise<Diagnosis> {
     const prompt = [
       'Diagnose this failed reproduction run. Return only JSON with shape',
       '{"failure_class":"dependency_missing","root_cause":"...","confidence":"high","patch_diff":"--- a/file\\n+++ b/file\\n@@ ...","explanation":"...","needs_code_agent":true}.',
       'Only propose a patch that preserves the paper claim, data split, metric definition, and expected value.',
       'If no safe patch can be produced, omit patch_diff and set needs_code_agent to true.',
+      ...(context ? [`Reflection context:\n${JSON.stringify({ trigger: context.trigger, plan: context.plan, verification: context.verification }, null, 2)}`] : []),
       `Run:\n${runSummary(run)}`,
     ].join('\n\n');
     const content = await this.chat('You are a conservative failure diagnostician. Return valid JSON only.', prompt);
@@ -229,6 +230,8 @@ export class OpenAICompatibleAnalyzer implements Analyzer {
     const context = {
       project: { id: project.id, name: project.name, state: project.state, paper_title: project.paper.title },
       rule_verdict: aggregate?.verdict ?? null,
+      autonomous_conclusion: project.conclusion ?? null,
+      reflections: project.reflections ?? [],
       aggregate_rule: aggregate?.rule ?? null,
       verification: verification ?? null,
       verifications,
@@ -252,6 +255,7 @@ export class OpenAICompatibleAnalyzer implements Analyzer {
       '你是 ReproLens 的主 Agent，请用中文撰写实验报告的“主 Agent 总结”。',
       '必须严格依据下面的 JSON 事实，不得编造论文结论、数据、指标或未执行的实验。',
       '规则核验结论是唯一有效的最终 verdict，必须原样引用，不能重新计算、覆盖或暗示模型拥有裁决权。',
+      '自主复现结论是 Agent 基于规则结果与反思轮次形成的总结；如果存在，必须原样引用其 label 与 statement。',
       '输出 Markdown，使用以下二级标题：## 主 Agent 总结，并包含 ### 实验目的、### 执行过程、### 结果与论文一致性、### 证据基础、### 限制与后续建议。',
       '文字要专业、简洁、可审计；明确说明模型总结不替代原始证据。',
       `事实 JSON：\n${JSON.stringify(context, null, 2)}`,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryStore } from '../src/store/memory-store.js';
@@ -26,7 +26,7 @@ describe('orchestrator', () => {
     const paths = await materializeDemo(dataDir, 'demo-project');
     const dataset = join(dataDir, 'dataset.csv');
     await writeFile(dataset, 'x,y\n0,1\n', 'utf8');
-    let project = await orchestrator.createProject({ name: 'Accuracy demo', ...paths, dataPath: dataset, budget: { max_runs: 3, max_seconds: 30, max_patches: 2 } });
+    let project = await orchestrator.createProject({ name: 'Accuracy demo', ...paths, dataPath: dataset, budget: { max_runs: 3, max_seconds: 30, max_patches: 2 }, reflection: { enabled: false } });
     expect(project.state).toBe('CREATED');
     project = await orchestrator.start(project.id);
     expect(project.state).toBe('AWAITING_CLAIMS');
@@ -160,7 +160,7 @@ describe('orchestrator', () => {
       },
     });
     const paths = await materializeDemo(dataDir, 'codeagent-stream-project');
-    let project = await orchestrator.createProject({ name: 'Code agent stream', ...paths, budget: { max_runs: 2, max_seconds: 20, max_patches: 1 } });
+    let project = await orchestrator.createProject({ name: 'Code agent stream', ...paths, budget: { max_runs: 2, max_seconds: 20, max_patches: 1 }, reflection: { enabled: false } });
     project = await orchestrator.start(project.id, 'codeagent-start');
     project = await orchestrator.selectClaims(project.id, ['C1'], 'codeagent-claims');
     project = await orchestrator.confirmPlan(project.id, 'codeagent-confirm');
@@ -180,4 +180,51 @@ describe('orchestrator', () => {
     const events = await orchestrator.allEvents(project.id);
     expect(events.length).toBeGreaterThan(1000);
     expect(events.at(-1)?.message).toBe('event 1004');
-  });});
+  });  it('auto-reflects on a safe failure patch, retries, and concludes reproduction success', async () => {
+    const { orchestrator, dataDir } = await demoOrchestrator();
+    const paths = await materializeDemo(dataDir, 'auto-reflection-project');
+    let project = await orchestrator.createProject({
+      name: 'Auto reflection', ...paths,
+      budget: { max_runs: 3, max_seconds: 30, max_patches: 2 },
+      reflection: { enabled: true, auto_apply_patches: true, max_rounds: 2 },
+    });
+    project = await orchestrator.start(project.id);
+    project = await orchestrator.selectClaims(project.id, ['C1']);
+    project = await orchestrator.confirmPlan(project.id);
+
+    expect(project.state).toBe('COMPLETED');
+    expect(project.verification?.verdict).toBe('PASS');
+    expect(project.conclusion?.outcome).toBe('REPRODUCED');
+    expect(project.reflections).toHaveLength(1);
+    expect(project.reflections?.[0]).toMatchObject({ trigger: 'run_failed', action: 'auto_retry' });
+
+    const events = await orchestrator.events(project.id);
+    expect(events.some((event) => event.type === 'reflection_started')).toBe(true);
+    expect(events.some((event) => event.type === 'patch_auto_approved')).toBe(true);
+    expect(events.some((event) => event.type === 'conclusion_decided')).toBe(true);
+  });
+
+  it('reflects on a metric mismatch and records a not-reproduced conclusion', async () => {
+    const { orchestrator, dataDir } = await demoOrchestrator();
+    const repoDir = join(dataDir, 'mismatch-repo');
+    await mkdir(repoDir, { recursive: true });
+    const paperPath = join(dataDir, 'mismatch-paper.md');
+    await writeFile(paperPath, 'Claim C1: accuracy = 0.81 (tolerance ±0.01).\nRun: python -c "print(\'accuracy=0.50\')"\n', 'utf8');
+    let project = await orchestrator.createProject({
+      name: 'Metric mismatch', paperPath, repoPath: repoDir,
+      budget: { max_runs: 3, max_seconds: 30, max_patches: 2 },
+      reflection: { enabled: true, auto_apply_patches: true, max_rounds: 2 },
+    });
+    project = await orchestrator.start(project.id);
+    project = await orchestrator.selectClaims(project.id, ['C1']);
+    project = await orchestrator.confirmPlan(project.id);
+
+    expect(project.state).toBe('COMPLETED');
+    expect(project.verification?.verdict).toBe('DIFFERENT');
+    expect(project.conclusion?.outcome).toBe('NOT_REPRODUCED');
+    expect(project.reflections?.some((item) => item.trigger === 'metric_mismatch' && item.action === 'concluded')).toBe(true);
+    const events = await orchestrator.events(project.id);
+    expect(events.some((event) => event.type === 'reflection_completed')).toBe(true);
+    expect(events.some((event) => event.type === 'conclusion_decided')).toBe(true);
+  });
+});

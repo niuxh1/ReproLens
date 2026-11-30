@@ -19,9 +19,11 @@ PLAN（主张 → 数据 → 脚本 → 参数 → 指标）
         ↓
 SANDBOX / EXECUTE（local / Docker / SSH）
         ↓
-失败 → DIAGNOSE → CodeAgent 实现/修复 → 人工审批 → RETRY
+执行失败 / 指标不一致 → REFLECT → 根因诊断 → 安全补丁 → 自动重试（可切换人工审批）
         ↓
 VERIFY（TypeScript 规则计算，模型不能写 verdict）
+        ↓
+CONCLUSION（规则结果 + 反思轮次 → 复现成功 / 部分复现 / 无法复现 / 证据不足）
         ↓
 主 Agent 中文总结 → HTML / Markdown 报告 + ZIP 复现包
 ```
@@ -32,9 +34,12 @@ VERIFY（TypeScript 规则计算，模型不能写 verdict）
 - 从论文中提取可测量 claim，支持人工校正与选择。
 - 生成受控实验计划，记录命令、镜像、工作目录、seed 和指标规则。
 - 执行器只保留 **本机 / Docker / SSH** 三种模式。
-- 失败后自动诊断；需要实现代码时可委派给 Codex、Claude Code、Gemini 或自定义 CLI CodeAgent。
-- CodeAgent 在隔离副本中工作，只返回 diff；补丁必须人工审批后才能应用。
+- 执行失败或指标不一致时进入自主反思循环：诊断根因、生成安全补丁、自动重试，并受运行/补丁/反思预算约束。
+- 反思补丁必须通过路径、删除、逃逸与安全校验；可切换自动应用或人工审批。
+- 需要实现代码时可委派给 Codex、Claude Code、Gemini 或自定义 CLI CodeAgent。
+- CodeAgent 在隔离副本中工作，只返回 diff；补丁默认经安全校验后可由自主反思自动应用，也可切换为人工审批。
 - 最终 `PASS / DIFFERENT / INSUFFICIENT_EVIDENCE / FAILED` 只由确定性规则计算。
+- 主 Agent 会基于最新有效核验、反思轮次和预算耗尽情况输出中文自主复现结论；模型不能覆盖规则 verdict。
 - 主 Agent 根据事实 JSON 生成中文报告总结，明确标注模型、生成时间和来源。
 - 报告可渲染为现代化 HTML 文档，支持打印 / 导出 PDF；证据索引只列运行日志、补丁与 CodeAgent 证据，不再展示原始论文或论文页面图像。
 - Web 控制台、Electron 桌面应用与全屏 TUI 共享同一套 Agent API 和实时事件流。
@@ -64,7 +69,7 @@ VERIFY（TypeScript 规则计算，模型不能写 verdict）
 
 - `PASS / DIFFERENT / INSUFFICIENT_EVIDENCE / FAILED` 只由 `src/tools/verify.ts` 的数值规则计算。
 - CodeAgent 只能在隔离副本中工作，返回统一 diff；不能直接改原始工作区。
-- 补丁必须经过路径校验、证据记录和人工审批才能应用。
+- 补丁必须经过路径校验、证据记录与安全策略后才能应用；自动或人工审批方式可配置。
 - 论文期望值、数据划分、指标定义和容差不能被代码 Agent 修改。
 - 本机 runner 只用于演示/测试；真实隔离执行优先使用 Docker 或 SSH。
 - 每次运行保存命令、退出码、耗时、stdout/stderr、环境、GPU、provider、job id 和日志路径。
@@ -77,6 +82,7 @@ VERIFY（TypeScript 规则计算，模型不能写 verdict）
 | 论文理解 | `src/agent/analyzer.ts` → `Analyzer` | Heuristic、OpenAI-compatible、Fallback、主 Agent 报告总结 |
 | 执行器 | `src/tools/runner.ts` → `Runner` | local、Docker、SSH |
 | 代码实现器 | `src/codeagent/code-agent.ts` → `CodeAgent` | Mock、通用 CLI、Codex/Claude/Gemini 预设 |
+| 自主反思 | `reflection` 项目策略 + `src/tools/conclusion.ts` | 失败/指标不一致检测、根因诊断、安全补丁、自动/人工重试、复现结论 |
 | 状态存储 | `src/store/store.ts` → `Store` | Memory、SQLite |
 | 编排 | `src/orchestrator/orchestrator.ts` | 确定性状态机、预算、审批、停止 |
 | 报告 | `src/tools/report.ts` + `src/httpapi/report-page.ts` | 中文 Markdown、可打印 HTML、ZIP 证据包 |
@@ -231,9 +237,41 @@ REPROLENS_LLM_VISION=true
 5. 可选执行验收命令；
 6. 用 git 生成统一 diff；
 7. 校验 diff 路径与新增文件；
-8. 将补丁置为 `proposed`，等待人工审批。
+8. 将补丁置为 `proposed`；自主模式在安全校验后自动应用，人工模式等待审批。
 
 CodeAgent 不会直接写原始工作区，也不会写最终 verdict。Web 控制台的“执行与代码 Agent”面板可开关 CodeAgent、选择工具、配置命令、超时和验收开关。
+
+## 自主反思与复现结论
+
+新建项目时可配置：
+
+```json
+{
+  "reflection": {
+    "enabled": true,
+    "auto_apply_patches": true,
+    "max_rounds": 2
+  }
+}
+```
+
+执行过程中发生以下情况时，Agent 会进入反思循环：
+
+1. 命令非零退出或超时；
+2. 命令成功但目标指标缺失；
+3. 命令成功但指标超出论文容差（`DIFFERENT`）。
+
+反思会记录触发原因、根因分类、置信度、补丁 ID、自动/人工动作和重试轮次。补丁不会修改论文期望值、容差、数据划分或指标定义；未通过安全校验时不应用。运行次数、补丁数量与反思轮次任一耗尽后循环停止。
+
+最终 `conclusion` 由确定性规则生成，可能取值：
+
+- `REPRODUCED`：全部选中主张通过；
+- `PARTIALLY_REPRODUCED`：部分主张通过，仍有差异；
+- `NOT_REPRODUCED`：所有已完成核验的主张均与论文原始结果存在差异；
+- `INCONCLUSIVE`：证据不足或覆盖不完整；
+- `EXECUTION_FAILED`：反思耗尽后实验仍无法执行。
+
+`conclusion` 会写入项目 JSON、中文报告、证据包、TUI 与 Web 项目页，并发出 `conclusion_decided` 事件。
 
 ## 主 Agent 报告总结
 
@@ -369,7 +407,7 @@ node --check public\app.js
 git diff --check
 ```
 
-当前基线为 **20 个测试文件、91 个测试**，覆盖状态机、SQLite 迁移与 revision CAS、操作幂等/租约、事件分页、claim 抽取/去重与来源核验、PDF 页面视觉证据、复合指标规则、补丁路径与新增文件、GPU 参数、SSH 参数、CodeAgent 流式输出、主 Agent 总结、报告 HTML/ZIP、CSP 与运行时设置。
+当前基线为 **21 个测试文件、99 个测试**，覆盖状态机、SQLite 迁移与 revision CAS、操作幂等/租约、事件分页、claim 抽取/去重与来源核验、PDF 页面视觉证据、复合指标规则、补丁路径与新增文件、GPU 参数、SSH 参数、CodeAgent 流式输出、主 Agent 总结、报告 HTML/ZIP、CSP 与运行时设置。
 
 ## 产品化与运维
 
@@ -414,6 +452,6 @@ Local、Docker、SSH 执行器均可访问同一数据集暂存位置，并记�
 
 - 首版主要面向轻量 Python 项目，不承诺任意学科或大规模 GPU 论文。
 - CodeAgent 的真实效果取决于所接代码工具的权限、模型和网络环境。
-- 人工审批仍是强制门；自动审批只用于演示/测试。
+- 自动模式只允许应用通过 `PatchManager` 安全校验的补丁；设置 `auto_apply_patches=false` 可恢复强制人工审批。
 - `.gitignore` 已排除 `.env`、`data/`、`data-*/`、`.work/`、`node_modules/`、`dist/`、日志和浏览器自动化产物。
 - 本仓库不包含任何真实密钥；本地模型 key 仅保存在被忽略的 `.env` 或 `data/settings.json` 中。

@@ -32,6 +32,8 @@ describe('report and reproduction package', () => {
     const report = await buildReport(project, events);
     expect(report.summary).toContain('PASS');
     expect(report.markdown).toContain('规则核验结论');
+    expect(report.markdown).toContain('自主复现结论');
+    expect(report.conclusion?.outcome).toBe('REPRODUCED');
     expect(report.markdown).toContain('证据成熟度评估');
     expect(report.assessment?.score).toBeGreaterThan(0);
     expect(report.markdown).not.toContain('原始论文');
@@ -80,5 +82,6 @@ describe('report and reproduction package', () => {
     expect(report.markdown).toContain('C1');
     expect(report.markdown).toContain('C2');
     expect(report.markdown).toContain('DIFFERENT');
+    expect(report.conclusion?.outcome).toBe('PARTIALLY_REPRODUCED');
   });
 });

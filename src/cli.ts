@@ -199,8 +199,11 @@ function printProjectResult(project: Project): void {
   console.log(`State:     ${project.state}`);
   if (project.verification) console.log(`Verdict:   ${project.verification.verdict} (${project.verification.metric}: observed ${project.verification.observed}, expected ${project.verification.expected})`);
   if (project.verification?.rule) console.log(`Rule:      ${project.verification.rule}`);
+  if (project.conclusion) console.log(`Conclusion: ${project.conclusion.label} (${project.conclusion.outcome})`);
+  if (project.conclusion?.statement) console.log(`Reason:    ${project.conclusion.statement}`);
   console.log(`Runs:      ${project.runs?.length ?? 0}`);
   if (project.report?.package_path) console.log(`Report:    ${project.report.package_path}`);
+  console.log(`Reflect:   ${project.reflections?.length ?? 0} round(s)`);
   if (project.error) console.log(`Error:     ${project.error}`);
 }
 

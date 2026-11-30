@@ -35,7 +35,7 @@ The Fastify API and Observatory console are optional front ends. The core agent 
 | `POST` | `/api/v1/projects/{id}/report/summarize` | Regenerate the main-agent summary and report package |
 | `GET` | `/api/v1/projects/{id}/package` | Download ZIP evidence package |
 
-All responses include `x-request-id` and `x-reprolens-version`.
+All responses include `x-request-id` and `x-reprolens-version`. Projects expose `reflection`, `reflections`, and deterministic `conclusion` fields.
 
 ### Idempotency and optimistic concurrency
 
@@ -98,9 +98,12 @@ Invalid state actions never mutate the project. They return `409` before any bac
   "paper_path": "C:\\research\\paper.pdf",
   "repo_path": "C:\\research\\official-repo",
   "data_path": "C:\\research\\data",
-  "budget": {"max_runs": 3, "max_seconds": 900, "max_patches": 2}
+  "budget": {"max_runs": 3, "max_seconds": 900, "max_patches": 2},
+  "reflection": {"enabled": true, "auto_apply_patches": true, "max_rounds": 2}
 }
 ```
+
+`reflection` controls autonomous failure/mismatch reflection and retry. `max_rounds` is bounded per project; `auto_apply_patches=false` keeps patches in `AWAITING_PATCH` for human approval.
 
 `data_path` may be a file or directory. During ingestion it is copied into the isolated workspace:
 

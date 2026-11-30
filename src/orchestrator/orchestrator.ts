@@ -6,9 +6,10 @@ import type { Analyzer } from '../agent/analyzer.js';
 import { HeuristicAnalyzer } from '../agent/heuristic.js';
 import type { AgentReportSummary } from '../domain/types.js';
 import type { CodeAgent, CodeAgentResult } from '../codeagent/code-agent.js';
-import type { Budget, Claim, Diagnosis, Event, ExperimentPlan, Operation, OperationKind, Paper, Project, RepoSummary, Run } from '../domain/types.js';
+import type { Budget, Claim, Diagnosis, Event, ExperimentPlan, Operation, OperationKind, Paper, Project, ReflectionPolicy, ReflectionRecord, ReflectionTrigger, ReproductionConclusion, RepoSummary, Run, Verification } from '../domain/types.js';
 import { canTransition, isTerminal, validateTransition, type Action } from '../domain/state.js';
-import { budgetWithDefaults } from '../domain/types.js';
+import { budgetWithDefaults, reflectionWithDefaults } from '../domain/types.js';
+import { decideReproductionConclusion } from '../tools/conclusion.js';
 import type { Store } from '../store/store.js';
 import { StoreBusyError, StoreDuplicateError, StoreNotFoundError } from '../store/store.js';
 import { PatchManager } from '../tools/patch.js';
@@ -47,6 +48,7 @@ export interface CreateProjectInput {
   repoPath: string;
   dataPath?: string;
   budget?: Partial<Budget>;
+  reflection?: Partial<ReflectionPolicy>;
 }
 
 interface JobHandle {
@@ -90,6 +92,7 @@ export class Orchestrator {
       workspace_path: workspace.root,
       evidence_dir: workspace.evidenceDir,
       budget: budgetWithDefaults(input.budget),
+      reflection: reflectionWithDefaults(input.reflection),
       paper: emptyPaper(),
       repo: emptyRepo(),
       created_at: now,
@@ -445,6 +448,13 @@ export class Orchestrator {
       }
       if (signal.aborted || project.stop_requested) return this.stopProject(project.id);
       if (run.status !== 'succeeded') {
+        const reflectionPolicy = this.reflectionPolicy(project);
+        if (reflectionPolicy.enabled) {
+          const decision = await this.reflectAndRecover(project, plan, run, 'run_failed', signal, diagnosis ?? undefined);
+          if (decision === 'retry') continue;
+          if (decision === 'manual_review') return project;
+          return this.finishExecutionFailure(project, diagnosis?.root_cause || 'reflection and retry budget exhausted', true);
+        }
         if (!diagnosis) return this.failProject(project.id, new Error('experiment failed and no diagnosis was produced'));
         let delegated: CodeAgentResult | null = null;
         if (!diagnosis.patch_diff && diagnosis.needs_code_agent && this.codeAgent) {
@@ -517,6 +527,17 @@ export class Orchestrator {
       await this.appendEvent(project.id, 'metric_verified', `rule-based verdict ${verification.verdict}`, {
         claim_id: verification.claim_id, verdict: verification.verdict, expected: verification.expected, observed: verification.observed,
       });
+      if (verification.verdict !== 'PASS' && this.reflectionPolicy(project).enabled) {
+        const trigger = verification.verdict === 'DIFFERENT' ? 'metric_mismatch' : 'metric_unavailable';
+        const decision = await this.reflectAndRecover(project, plan, run, trigger, signal, undefined, verification);
+        if (decision === 'retry') {
+          verification.superseded = true;
+          project.verification = verification;
+          await this.save(project);
+          continue;
+        }
+        if (decision === 'manual_review') return project;
+      }
       if ((project.current_plan_index ?? 0) < (project.plans?.length ?? 0)) {
         await this.transition(project, 'next_plan', 'continuing with next confirmed plan');
         continue;
@@ -527,6 +548,168 @@ export class Orchestrator {
     return this.failProject(project.id, new Error('no experiment plan was executed'));
   }
 
+  private reflectionPolicy(project: Project): ReflectionPolicy {
+    return project.reflection ?? reflectionWithDefaults(undefined);
+  }
+
+  private async reflectAndRecover(
+    project: Project,
+    plan: ExperimentPlan,
+    run: Run,
+    trigger: ReflectionTrigger,
+    signal: AbortSignal,
+    diagnosed?: Diagnosis,
+    verification?: Verification,
+  ): Promise<'retry' | 'manual_review' | 'concluded'> {
+    const policy = this.reflectionPolicy(project);
+    const automatic = policy.enabled && policy.auto_apply_patches;
+    const reflections = project.reflections ?? [];
+    await this.appendEvent(project.id, 'reflection_started', 'agent is reflecting on the failed or inconsistent experiment', {
+      trigger, run_id: run.run_id, attempt: run.attempt, claim_id: plan.claim_id, automatic,
+    });
+
+    if (reflections.length >= policy.max_rounds) {
+      await this.recordReflection(project, plan, run, trigger, diagnosed, 'concluded', '反思轮次预算已耗尽');
+      await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because the round budget was exhausted', { trigger, reason: 'round_budget_exhausted' });
+      return 'concluded';
+    }
+    if ((project.patch_attempts ?? 0) >= project.budget.max_patches) {
+      await this.recordReflection(project, plan, run, trigger, diagnosed, 'concluded', '补丁预算已耗尽');
+      await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because the patch budget was exhausted', { trigger, reason: 'patch_budget_exhausted' });
+      return 'concluded';
+    }
+
+    let diagnosis = diagnosed;
+    if (!diagnosis) {
+      try {
+        diagnosis = await this.analyzer.diagnose(run, project.repo, project.workspace_path, { plan, verification, trigger });
+      } catch (error) {
+        await this.recordReflection(project, plan, run, trigger, undefined, 'concluded', `诊断失败：${(error as Error).message}`);
+        await this.appendEvent(project.id, 'reflection_completed', 'reflection diagnosis failed', { trigger, reason: 'diagnosis_failed', error: (error as Error).message });
+        return 'concluded';
+      }
+    }
+
+    let delegated: CodeAgentResult | null = null;
+    if (!diagnosis.patch_diff && diagnosis.needs_code_agent && this.codeAgent) {
+      const claim = claimByID(project, plan.claim_id);
+      await this.appendEvent(project.id, 'code_agent_started', 'delegating implementation to a professional code agent', {
+        run_id: run.run_id, claim_id: plan.claim_id, agent: this.codeAgent.name(), trigger,
+      });
+      try {
+        delegated = await this.codeAgent.propose({
+          projectId: project.id, claimId: plan.claim_id, workspace: project.workspace_path, evidenceDir: project.evidence_dir,
+          acceptanceCommand: plan.command, paper: project.paper, claim, plan, run, diagnosis,
+          onOutput: (stream, text) => {
+            if (!text.trim()) return;
+            void this.appendEvent(project.id, 'code_agent_output', text, { run_id: run.run_id, stream }).catch(() => undefined);
+          },
+        });
+        await this.appendEvent(project.id, 'code_agent_finished', 'code agent completed its implementation pass', {
+          run_id: run.run_id, agent: delegated.agent, version: delegated.version, files: delegated.files,
+          duration_ms: delegated.durationMs, log_path: delegated.logPath,
+        });
+      } catch (error) {
+        await this.recordReflection(project, plan, run, trigger, diagnosis, 'concluded', `代码 Agent 失败：${(error as Error).message}`);
+        await this.appendEvent(project.id, 'code_agent_failed', 'code agent delegation failed', { run_id: run.run_id, error: (error as Error).message });
+        await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped after code agent failure', { trigger, reason: 'code_agent_failed' });
+        return 'concluded';
+      }
+      if (!delegated?.diff.trim()) {
+        await this.recordReflection(project, plan, run, trigger, diagnosis, 'concluded', '代码 Agent 没有返回实现补丁');
+        await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because code agent returned no diff', { trigger, reason: 'code_agent_empty' });
+        return 'concluded';
+      }
+      diagnosis.patch_diff = delegated.diff;
+      diagnosis.explanation = `${diagnosis.explanation ?? ''} Delegated implementation produced by ${delegated.agent}.`.trim();
+      await this.appendEvent(project.id, 'code_agent_proposed', 'code agent produced an implementation diff', {
+        agent: delegated.agent, version: delegated.version, files: delegated.files, log_path: delegated.logPath, duration_ms: delegated.durationMs,
+      });
+    }
+
+    if (!diagnosis.patch_diff?.trim()) {
+      await this.recordReflection(project, plan, run, trigger, diagnosis, 'concluded', diagnosis.root_cause || '没有安全的代码补丁');
+      await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped because no safe patch was available', {
+        trigger, failure_class: diagnosis.failure_class, confidence: diagnosis.confidence,
+      });
+      return 'concluded';
+    }
+
+    const manager = new PatchManager(project.workspace_path);
+    let files: string[];
+    try {
+      files = await manager.validate(diagnosis.patch_diff);
+    } catch (error) {
+      await this.recordReflection(project, plan, run, trigger, diagnosis, 'concluded', `补丁安全校验失败：${(error as Error).message}`);
+      await this.appendEvent(project.id, 'reflection_completed', 'reflection stopped after patch safety validation failed', { trigger, reason: 'unsafe_patch' });
+      return 'concluded';
+    }
+
+    const patchId = newId('patch');
+    project.patch = {
+      patch_id: patchId, run_id: run.run_id, claim_id: plan.claim_id, diagnosis, diff: diagnosis.patch_diff,
+      files, status: automatic ? 'approved' : 'proposed', created_at: new Date().toISOString(),
+      ...(automatic ? { approved_by: 'reprolens-auto-reflection' } : {}),
+      ...(delegated ? { code_agent: delegated.agent, code_agent_version: delegated.version, code_agent_log_path: delegated.logPath, code_agent_summary: delegated.summary } : {}),
+    };
+    project.patch_attempts = (project.patch_attempts ?? 0) + 1;
+    project.error = '';
+    await this.recordReflection(project, plan, run, trigger, diagnosis, automatic ? 'auto_retry' : 'manual_review', automatic ? '安全补丁已自动应用并重试' : '补丁等待人工审批', patchId);
+    await this.appendEvent(project.id, 'reflection_completed', automatic ? 'reflection produced a safe patch and scheduled an automatic retry' : 'reflection produced a patch for human review', {
+      trigger, failure_class: diagnosis.failure_class, confidence: diagnosis.confidence, patch_id: patchId, files, action: automatic ? 'auto_retry' : 'manual_review',
+    });
+
+    if (!automatic) {
+      await this.appendEvent(project.id, 'patch_proposed', 'minimal patch proposed; waiting for human approval', {
+        patch_id: patchId, run_id: run.run_id, failure_class: diagnosis.failure_class, files, diff_sha256: hashString(diagnosis.patch_diff), trigger,
+      });
+      await this.transition(project, 'reflection_review', 'reflection patch requires human approval');
+      return 'manual_review';
+    }
+
+    await this.appendEvent(project.id, 'patch_auto_approved', 'automatic reflection approved a safety-validated patch', {
+      patch_id: patchId, run_id: run.run_id, files, approved_by: 'reprolens-auto-reflection', trigger,
+    });
+    await this.transition(project, 'auto_retry', 'automatic reflection is applying the approved patch');
+    if (signal.aborted) return 'concluded';
+    const appliedFiles = await manager.apply(project.patch.diff);
+    project.patch = { ...project.patch, status: 'applied', applied_at: new Date().toISOString(), files: appliedFiles };
+    await this.save(project);
+    await this.appendEvent(project.id, 'patch_applied', 'automatic reflection applied the approved patch', { patch_id: patchId, files: appliedFiles, trigger });
+    await this.transition(project, 'retry_start', 'retrying experiment after automatic reflection');
+    return 'retry';
+  }
+
+  private async recordReflection(
+    project: Project,
+    plan: ExperimentPlan,
+    run: Run,
+    trigger: ReflectionTrigger,
+    diagnosis: Diagnosis | undefined,
+    action: 'auto_retry' | 'manual_review' | 'concluded',
+    reason: string,
+    patchId?: string,
+  ): Promise<ReflectionRecord> {
+    const record: ReflectionRecord = {
+      reflection_id: newId('reflection'), claim_id: plan.claim_id, plan_id: plan.id, run_id: run.run_id,
+      attempt: run.attempt, trigger, failure_class: diagnosis?.failure_class ?? 'unknown',
+      root_cause: diagnosis?.root_cause ?? reason, confidence: diagnosis?.confidence ?? 'low', action, reason,
+      ...(patchId ? { patch_id: patchId } : {}), created_at: new Date().toISOString(),
+    };
+    project.reflections = [...(project.reflections ?? []), record];
+    await this.save(project);
+    return record;
+  }
+
+  private async finishExecutionFailure(project: Project, reason: string, exhausted: boolean): Promise<Project> {
+    project.error = reason;
+    project.conclusion = decideReproductionConclusion(project, { exhausted, executionFailed: true });
+    await this.save(project);
+    await this.appendEvent(project.id, 'conclusion_decided', project.conclusion.statement, {
+      outcome: project.conclusion.outcome, basis: project.conclusion.basis, exhausted,
+    });
+    return this.failProject(project.id, new Error(reason));
+  }
   private async runPlan(project: Project, plan: ExperimentPlan, signal: AbortSignal): Promise<{ run: Run; diagnosis: Diagnosis | null }> {
     if ((project.runs?.length ?? 0) >= project.budget.max_runs) throw new Error(`run budget exhausted after ${project.runs?.length ?? 0} attempt(s)`);
     const runId = newId('run');
@@ -611,6 +794,13 @@ export class Orchestrator {
   }
 
   private async finishReport(project: Project): Promise<Project> {
+    if (!project.conclusion) {
+      project.conclusion = decideReproductionConclusion(project, { exhausted: false });
+      await this.save(project);
+      await this.appendEvent(project.id, 'conclusion_decided', project.conclusion.statement, {
+        outcome: project.conclusion.outcome, basis: project.conclusion.basis, exhausted: false,
+      });
+    }
     const events = await this.allEvents(project.id);
     await this.appendEvent(project.id, 'report_summary_started', 'main agent is summarizing the evidence report');
     const agentSummary = await this.generateAgentSummary(project, events);
@@ -681,6 +871,13 @@ export class Orchestrator {
     });
     if (project.stop_requested) return this.stopProject(projectId);
     project.error = error instanceof Error ? error.message : String(error);
+    if (!project.conclusion) {
+      project.conclusion = decideReproductionConclusion(project, { exhausted: true, executionFailed: true });
+      await this.save(project);
+      await this.appendEvent(project.id, 'conclusion_decided', project.conclusion.statement, {
+        outcome: project.conclusion.outcome, basis: project.conclusion.basis, exhausted: true,
+      });
+    }
     const next = canTransition(project.state, 'fail');
     if (next) project.state = next;
     await this.save(project);

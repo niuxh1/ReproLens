@@ -64,7 +64,7 @@ REPROLENS_CODE_AGENT=command
 REPROLENS_CODE_AGENT_CMD=my-coding-agent --non-interactive
 ```
 
-The agent is invoked only when the diagnosis says `needs_code_agent` and no safe patch exists. It receives a disposable workspace copy. Its diff is validated and held for human approval.
+The agent is invoked only when the diagnosis says `needs_code_agent` and no safe patch exists. It receives a disposable workspace copy. Its diff is validated and either applied by the bounded autonomous reflection loop or held for human approval, depending on the project reflection policy.
 
 ## 4. Store
 

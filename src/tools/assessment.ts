@@ -128,7 +128,8 @@ export interface AggregateVerdictResult {
   extra_claim_ids: string[];
 }
 
-export function aggregateVerdict(verifications: Verification[], selectedClaimIds?: string[]): AggregateVerdictResult | null {
+export function aggregateVerdict(input: Verification[], selectedClaimIds?: string[]): AggregateVerdictResult | null {
+  const verifications = input.filter((item) => !item.superseded);
   const expectedIds = [...new Set((selectedClaimIds?.length ? selectedClaimIds : verifications.map((item) => item.claim_id)).filter(Boolean))];
   if (expectedIds.length === 0) return null;
   const expectedSet = new Set(expectedIds);

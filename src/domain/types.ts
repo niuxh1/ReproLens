@@ -191,6 +191,49 @@ export interface PatchProposal {
   code_agent_summary?: string;
 }
 
+export interface ReflectionPolicy {
+  enabled: boolean;
+  auto_apply_patches: boolean;
+  max_rounds: number;
+}
+
+export type ReflectionTrigger = 'run_failed' | 'metric_mismatch' | 'metric_unavailable';
+export type ReflectionAction = 'auto_retry' | 'manual_review' | 'concluded';
+
+export interface ReflectionRecord {
+  reflection_id: string;
+  claim_id: string;
+  plan_id: string;
+  run_id: string;
+  attempt: number;
+  trigger: ReflectionTrigger;
+  failure_class: string;
+  root_cause: string;
+  confidence: string;
+  action: ReflectionAction;
+  patch_id?: string;
+  reason?: string;
+  created_at: Timestamp;
+}
+
+export type ReproductionOutcome =
+  | 'REPRODUCED'
+  | 'PARTIALLY_REPRODUCED'
+  | 'NOT_REPRODUCED'
+  | 'INCONCLUSIVE'
+  | 'EXECUTION_FAILED';
+
+export interface ReproductionConclusion {
+  outcome: ReproductionOutcome;
+  label: string;
+  statement: string;
+  basis: string;
+  reflection_rounds: number;
+  attempts: number;
+  exhausted: boolean;
+  decided_at: Timestamp;
+}
+
 export type Verdict = 'PASS' | 'DIFFERENT' | 'INSUFFICIENT_EVIDENCE' | 'FAILED';
 
 export interface Verification {
@@ -206,6 +249,7 @@ export interface Verification {
   criteria_results?: CriterionResult[];
   rule_version?: number;
   note?: string;
+  superseded?: boolean;
   verified_at: Timestamp;
 }
 
@@ -254,6 +298,7 @@ export interface Report {
   assessment?: ReproducibilityAssessment;
   aggregate_verdict?: Verdict;
   aggregate_rule?: string;
+  conclusion?: ReproductionConclusion;
   verifications?: Verification[];
   package_path?: string;
   evidence?: EvidenceRef[];
@@ -263,6 +308,14 @@ export interface Budget {
   max_runs: number;
   max_seconds: number;
   max_patches: number;
+}
+
+export function reflectionWithDefaults(policy: Partial<ReflectionPolicy> | undefined): ReflectionPolicy {
+  return {
+    enabled: policy?.enabled ?? true,
+    auto_apply_patches: policy?.auto_apply_patches ?? true,
+    max_rounds: policy?.max_rounds && policy.max_rounds > 0 ? policy.max_rounds : 2,
+  };
 }
 
 export function budgetWithDefaults(budget: Partial<Budget> | undefined): Budget {
@@ -322,6 +375,9 @@ export interface Project {
   verifications?: Verification[];
   current_plan_index?: number;
   patch_attempts?: number;
+  reflection?: ReflectionPolicy;
+  reflections?: ReflectionRecord[];
+  conclusion?: ReproductionConclusion;
   report?: Report;
   stop_requested?: boolean;
   error?: string;

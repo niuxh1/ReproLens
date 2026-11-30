@@ -28,7 +28,7 @@ describe('PDF visual evidence workflow', () => {
     await writeFile(paperPath, await pdf.save());
     const demo = await materializeDemo(dir, 'pdf-flow-demo');
     const orchestrator = new Orchestrator(new MemoryStore(), new HeuristicAnalyzer(), new LocalRunner(), dir);
-    let project = await orchestrator.createProject({ name: 'PDF flow', paperPath, repoPath: demo.repoPath, budget: { max_runs: 3, max_seconds: 30, max_patches: 2 } });
+    let project = await orchestrator.createProject({ name: 'PDF flow', paperPath, repoPath: demo.repoPath, budget: { max_runs: 3, max_seconds: 30, max_patches: 2 }, reflection: { enabled: false } });
     project = await orchestrator.start(project.id);
     expect(project.state).toBe('AWAITING_CLAIMS');
     expect(project.paper.pages).toHaveLength(1);
